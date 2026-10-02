@@ -1,6 +1,6 @@
 /* Service worker mínimo: cachea el shell para que la app abra sin conexión.
    Al cambiar archivos, subí el número de CACHE para forzar la actualización. */
-var CACHE = "balance-mensual-v10";
+var CACHE = "balance-mensual-v11";
 var ASSETS = [
   "./",
   "./index.html",
@@ -13,7 +13,8 @@ var ASSETS = [
   "./js/app.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png"
 ];
 
 self.addEventListener("install", function (e) {
@@ -46,7 +47,7 @@ self.addEventListener("fetch", function (e) {
           var copia = res.clone();
           caches.open(CACHE).then(function (c) { c.put(e.request, copia); });
           return res;
-        }).catch(function () { return hit; });
+        }).catch(function () { return Response.error(); });
       })
     );
     return;
@@ -54,8 +55,11 @@ self.addEventListener("fetch", function (e) {
   /* Propio: red primero, cache como respaldo, para no quedar con versiones viejas */
   e.respondWith(
     fetch(e.request).then(function (res) {
-      var copia = res.clone();
-      caches.open(CACHE).then(function (c) { c.put(e.request, copia); });
+      /* solo se guarda lo que salió bien: un 404 no pisa la copia buena */
+      if (res.ok) {
+        var copia = res.clone();
+        caches.open(CACHE).then(function (c) { c.put(e.request, copia); });
+      }
       return res;
     }).catch(function () {
       return caches.match(e.request).then(function (hit) { return hit || caches.match("./index.html"); });

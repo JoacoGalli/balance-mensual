@@ -94,9 +94,9 @@
           h("input", { id: "dolar-input", type: "text", inputmode: "decimal" })
         ])
       ]),
-      h("nav", { class: "primary-nav", id: "nav-desktop" }),
+      h("nav", { class: "primary-nav", id: "nav-desktop", "aria-label": "Secciones" }),
       h("div", { class: "sidebar-foot" }, [
-        h("div", { class: "sync", id: "sync-desktop", role: "status" }),
+        h("div", { class: "sync", id: "sync-desktop", "aria-live": "off" }),
         h("div", { id: "sidebar-foot" })
       ])
     ]);
@@ -105,7 +105,8 @@
       h("div", { class: "mobile-topbar" }, [
         h("div", { class: "brand" }, [h("span", { class: "brand-mark" }), h("h1", { text: "Balance", style: "font-size:1.1rem" })]),
         h("div", { class: "mobile-topbar-der" }, [
-          h("span", { class: "sync sync-punto", id: "sync-mobile", role: "status" }),
+          h("span", { class: "sync sync-punto", id: "sync-mobile", "aria-live": "off" }),
+          h("input", { id: "dolar-input-mobile", class: "dolar-mobile", type: "text", inputmode: "decimal", "aria-label": "Dólar del mes" }),
           h("select", { id: "month-select-mobile", "aria-label": "Mes" })
         ])
       ])
@@ -115,8 +116,8 @@
       main.appendChild(h("section", { class: "view", id: "view-" + v.id }));
     });
 
-    app.appendChild(h("div", { class: "app" }, [sidebar, main, h("nav", { class: "bottom-nav", id: "nav-mobile" })]));
-    app.appendChild(h("div", { class: "toast", id: "toast" }));
+    app.appendChild(h("div", { class: "app" }, [sidebar, main, h("nav", { class: "bottom-nav", id: "nav-mobile", "aria-label": "Secciones" })]));
+    app.appendChild(h("div", { class: "toast", id: "toast", role: "status", "aria-live": "polite" }));
     app.appendChild(construirDialogMes());
 
     ["nav-desktop", "nav-mobile"].forEach(function (id) {
@@ -126,7 +127,7 @@
           class: "nav-item" + (v.id === vistaActiva ? " active" : ""),
           dataset: { view: v.id },
           html: ICONS[v.id] + "<span>" + v.label + "</span>",
-          onclick: function () { irA(v.id); }
+          onclick: function () { irA(v.id, true); global.scrollTo(0, 0); }
         }));
       });
     });
@@ -138,10 +139,23 @@
       cambiarMes(e.target.value);
     });
 
-    var dolarInput = document.getElementById("dolar-input");
-    dolarInput.addEventListener("focus", function () { dolarInput.value = String(store.mesActual().dolar || ""); dolarInput.select(); });
-    dolarInput.addEventListener("input", function () { store.setDolar(U.parseNum(dolarInput.value)); BM.refreshDerived(); });
-    dolarInput.addEventListener("blur", function () { dolarInput.value = "$" + U.fmtNum(store.mesActual().dolar, 0); });
+    /* el dólar del mes se edita en el costado (compu) o en la barra de arriba (celular) */
+    ["dolar-input", "dolar-input-mobile"].forEach(function (id) {
+      var dolarInput = document.getElementById(id);
+      dolarInput.addEventListener("focus", function () {
+        var v = store.mesActual().dolar;
+        dolarInput.value = v ? String(v).replace(".", ",") : ""; dolarInput.select();
+      });
+      dolarInput.addEventListener("input", function () { store.setDolar(U.parseNum(dolarInput.value)); BM.refreshDerived(); });
+      dolarInput.addEventListener("blur", function () { pintarDolar(); });
+    });
+  }
+
+  function pintarDolar() {
+    ["dolar-input", "dolar-input-mobile"].forEach(function (id) {
+      var d = document.getElementById(id);
+      if (d && document.activeElement !== d) d.value = "$" + U.fmtNum(store.mesActual().dolar);
+    });
   }
 
   function cambiarMes(valor) {
@@ -166,25 +180,30 @@
       sel.appendChild(h("option", { value: "__nuevo__", text: "＋ Nuevo mes…" }));
       sel.value = store.getState().mesActivo;
     });
-    var dolarInput = document.getElementById("dolar-input");
-    if (dolarInput && document.activeElement !== dolarInput) {
-      dolarInput.value = "$" + U.fmtNum(store.mesActual().dolar, 0);
-    }
+    pintarDolar();
   }
 
-  function irA(id) {
+  /* desdeNav: lo pidió el usuario, queda una entrada en el historial (botón atrás);
+     si no (redibujos, arranque), se reemplaza la actual */
+  function irA(id, desdeNav) {
     if (!vista(id)) id = "resumen";
     vistaActiva = id;
     /* la vista queda en la URL: sirve para recargar, favoritos y el botón atrás */
     if (location.hash !== "#" + id) {
-      try { history.replaceState(null, "", "#" + id); } catch (e) { /* file:// en algunos navegadores */ }
+      try { history[desdeNav ? "pushState" : "replaceState"](null, "", "#" + id); } catch (e) { /* file:// en algunos navegadores */ }
     }
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("active", v.id === "view-" + id); });
-    document.querySelectorAll(".nav-item").forEach(function (b) { b.classList.toggle("active", b.dataset.view === id); });
+    /* Resumen y Presupuesto se dibujan enteros: al entrar, con los datos de ahora */
+    if (id === "resumen") renderResumen();
+    if (id === "presupuesto") dibujarPresupuesto();
+    document.querySelectorAll(".nav-item").forEach(function (b) {
+      var activo = b.dataset.view === id;
+      b.classList.toggle("active", activo);
+      if (activo) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
     /* en el celu la barra de abajo scrollea: que la vista activa quede a la vista */
     var activoMobile = document.querySelector("#nav-mobile .nav-item.active");
     if (activoMobile && activoMobile.scrollIntoView) activoMobile.scrollIntoView({ block: "nearest", inline: "nearest" });
-    global.scrollTo(0, 0);
   }
 
   /* ---------------- encabezado de vista ---------------- */
@@ -228,6 +247,7 @@
         termino(null, "Ingresos", U.fmtARS(c.totalIngresos)),
         termino("+", "Freelance", U.fmtARS(c.gananciaProyectos)),
         termino("−", "Gastos", U.fmtARS(c.totalGastos)),
+        c.totalAhorroInversion ? termino("−", "Ahorro e inversión", U.fmtARS(c.totalAhorroInversion)) : null,
         termino("=", "Balance del mes", U.fmtARS(c.balanceDelMes), "resultado")
       ])
     ]));
@@ -241,15 +261,18 @@
       h("span", { html: '<span class="dot" style="background:var(--negative)"></span>Mes en rojo' })
     ]));
 
-    /* --- fijos vs variables --- */
-    var pSplit = panel("Fijos vs. variables", h("span", { class: "count", text: c.pctFijos + "% fijos" }));
+    /* --- en qué se fueron los gastos: fijos, variables y tarjetas --- */
+    var pctTarjetas = c.totalGastos ? Math.max(0, 100 - c.pctFijos - c.pctVariables) : 0;
+    var pSplit = panel("Fijos, variables y tarjetas", h("span", { class: "count", text: c.pctFijos + "% fijos" }));
     pSplit.appendChild(h("div", { class: "split-bar" }, [
       h("div", { style: "width:" + c.pctFijos + "%;background:var(--ink)" }),
-      h("div", { style: "width:" + (100 - c.pctFijos) + "%;background:var(--brand)" })
+      h("div", { style: "width:" + c.pctVariables + "%;background:var(--brand)" }),
+      h("div", { style: "width:" + pctTarjetas + "%;background:var(--ink-3)" })
     ]));
     pSplit.appendChild(h("div", { class: "split-legend" }, [
       h("span", { html: '<span class="dot" style="background:var(--ink)"></span>Fijos ' + U.fmtARS(c.totalFijos) }),
-      h("span", { html: '<span class="dot" style="background:var(--brand)"></span>Variables ' + U.fmtARS(c.totalVariables) })
+      h("span", { html: '<span class="dot" style="background:var(--brand)"></span>Variables ' + U.fmtARS(c.totalVariables) }),
+      h("span", { html: '<span class="dot" style="background:var(--ink-3)"></span>Tarjetas ' + U.fmtARS(c.totalTarjetas) })
     ]));
 
     /* --- cuotas --- */
@@ -304,7 +327,7 @@
     pAhorro.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Total" }), h("span", { class: "num", text: dual(c.ahorroFinal + c.inversionFinal) })]));
     if (!c.dolar) {
       pAhorro.appendChild(h("p", { class: "panel-note", style: "margin-top:10px",
-        text: "Cargá el dólar del mes (arriba, en el costado) para ver también el equivalente en dólares." }));
+        text: "Cargá el dólar del mes (en el costado, o arriba en el celular) para ver también el equivalente en dólares." }));
     }
 
     cont.appendChild(h("div", { class: "panels" }, [
@@ -320,7 +343,7 @@
     var box = document.getElementById("chart-balance");
     if (!box) return;
 
-    var w = 480, hgt = 178, padL = 8, padR = 8, padT = 16, padB = 22;
+    var w = Math.max(280, Math.min(box.clientWidth || 480, 640)), hgt = 178, padL = 8, padR = 8, padT = 16, padB = 22;
     var valores = datos.map(function (d) { return d.valor; });
     /* El cero siempre está en el gráfico, pero la escala usa el rango real:
        si todos los meses cerraron a favor, no desperdiciamos media altura. */
@@ -389,11 +412,12 @@
     /* Campo de "antes de este mes" (con su moneda) + total acumulado, para ahorros e inversiones.
        La moneda es libre: si lo tenés en dólares, elegís USD y editás directamente ese número
        cada mes, sin pasarlo vos a pesos — la conversión la hace la app con el dólar del mes. */
-    function campoAcumulado(panelDestino, id, label, valor, onInput, moneda, onMoneda) {
-      var inp = h("input", { type: "text", inputmode: "decimal", id: id, value: U.fmtNum(valor, 0) });
-      inp.addEventListener("focus", function () { inp.value = String(valor || ""); inp.select(); });
+    function campoAcumulado(panelDestino, id, label, campo, onInput, moneda, onMoneda) {
+      function valor() { return store.mesActual()[campo]; }
+      var inp = h("input", { type: "text", inputmode: "decimal", id: id, value: U.fmtNum(valor()) });
+      inp.addEventListener("focus", function () { inp.value = valor() ? String(valor()).replace(".", ",") : ""; inp.select(); });
       inp.addEventListener("input", function () { onInput(U.parseNum(inp.value)); BM.refreshDerived(); });
-      inp.addEventListener("blur", function () { inp.value = U.fmtNum(valor, 0); });
+      inp.addEventListener("blur", function () { inp.value = U.fmtNum(valor()); });
 
       var sel = h("select", { class: "moneda-select", "aria-label": label + ", moneda" });
       ["ARS", "USD"].forEach(function (m) { sel.appendChild(h("option", { value: m, text: m })); });
@@ -409,10 +433,11 @@
     /* ahorros */
     var pAho = panel("Ahorros");
     pAho.appendChild(h("p", { class: "panel-note",
-      text: "Tres números: cuánto tenías al empezar el mes, cuánto sumaste o sacaste en el mes (podés poner un número negativo), " +
+      text: "Tres números: cuánto tenías al empezar el mes, cuánto sumaste o sacaste en el mes (podés poner un número negativo; " +
+        "lo que separás se resta del balance del mes, y lo que sacás le suma), " +
         "y cuánto te queda al cierre — que es, a su vez, el punto de partida del mes que viene. " +
         "Si tu ahorro lo pensás en dólares, elegí USD: podés ir ajustando ese número directamente mes a mes." }));
-    campoAcumulado(pAho, "ahorro-anterior", "Al empezar este mes", store.mesActual().ahorroAnterior, store.setAhorroAnterior,
+    campoAcumulado(pAho, "ahorro-anterior", "Al empezar este mes", "ahorroAnterior", store.setAhorroAnterior,
       store.mesActual().ahorroAnteriorMoneda, store.setAhorroAnteriorMoneda);
     var mountAho = h("div");
     pAho.appendChild(mountAho);
@@ -436,7 +461,7 @@
     /* inversiones */
     var pInv = panel("Inversiones");
     pInv.appendChild(h("p", { class: "panel-note", text: "Igual que Ahorros: al empezar el mes, el movimiento del mes, y al cerrarlo." }));
-    campoAcumulado(pInv, "inversion-anterior", "Al empezar este mes", store.mesActual().inversionAnterior, store.setInversionAnterior,
+    campoAcumulado(pInv, "inversion-anterior", "Al empezar este mes", "inversionAnterior", store.setInversionAnterior,
       store.mesActual().inversionAnteriorMoneda, store.setInversionAnteriorMoneda);
     var mountInv = h("div");
     pInv.appendChild(mountInv);
@@ -498,7 +523,7 @@
       neto.textContent = BM.calcs["proy-" + p.id]();
 
       var borrar = h("button", {
-        class: "row-del", text: "×", title: "Borrar proyecto", style: "opacity:.6",
+        class: "row-del tenue", text: "×", title: "Borrar proyecto", "aria-label": "Borrar proyecto " + (p.nombre || ""),
         onclick: function () {
           var copia = JSON.parse(JSON.stringify(p));
           store.deleteProyecto(p.id);
@@ -600,10 +625,23 @@
     cont.innerHTML = "";
     cont.appendChild(encabezado(vista("gastos")));
 
+    /* meses que venían de antes de que las tarjetas se sumaran solas: su total cambió */
+    var avisos = store.mesActual().avisoTarjetas;
+    if (avisos && avisos.length) {
+      var pAviso = h("div", { class: "aviso", role: "status" }, [
+        h("strong", { text: "Revisá este mes. " }),
+        h("span", { text: avisos.join(" ") + " Si tenías una fila de ajuste que ya los incluía, corregila o borrala para no contarlos dos veces. " }),
+        h("button", { class: "btn small", text: "Ya lo revisé", onclick: function () {
+          store.descartarAvisoTarjetas(); renderGastos(); BM.refreshDerived();
+        } })
+      ]);
+      cont.appendChild(pAviso);
+    }
+
     var tabs = h("div", { class: "tabs" });
     [["gastosFijos", "Fijos"], ["gastosVariables", "Variables"]].forEach(function (t) {
       tabs.appendChild(h("button", {
-        class: "tab" + (tabGastos === t[0] ? " active" : ""), text: t[1],
+        class: "tab" + (tabGastos === t[0] ? " active" : ""), text: t[1], "aria-pressed": String(tabGastos === t[0]),
         onclick: function () { tabGastos = t[0]; renderGastos(); }
       }));
     });
@@ -613,7 +651,7 @@
     var p = panel(esFijos ? "Gastos fijos" : "Gastos variables");
     p.appendChild(h("p", { class: "panel-note", text: esFijos
       ? "Los que se repiten todos los meses: alquiler, servicios, impuestos, suscripciones."
-      : "Los que cambian mes a mes. Las filas marcadas como “auto” se completan solas con el total de tarjetas." }));
+      : "Los que cambian mes a mes. Las tarjetas no se cargan acá: tu parte de cada consumo ya se suma sola desde Tarjetas." }));
 
     var mount = h("div");
     p.appendChild(mount);
@@ -642,7 +680,24 @@
     BM.calcs["g-fijos"] = function () { return U.fmtARS(store.calc().totalFijos); };
     BM.calcs["g-variables"] = function () { return U.fmtARS(store.calc().totalVariables); };
     BM.calcs["g-total"] = function () { return U.fmtARS(store.calc().totalGastos); };
-    resumen.appendChild(filaF); resumen.appendChild(filaV); resumen.appendChild(filaT);
+    resumen.appendChild(filaF); resumen.appendChild(filaV);
+
+    /* tarjetas: tu parte, desglosada, para poder seguir la cuenta a mano */
+    var filasTarjeta = [
+      ["g-tar-pesos", "Tarjetas en pesos (tu parte)", function (c) { return U.fmtARS(c.tuTarjetaPesos); }],
+      ["g-tar-usd", "Tarjetas en dólares (tu parte)", function (c) {
+        return c.tuTarjetaUsd ? U.fmtUSD(c.tuTarjetaUsd) + " × $" + U.fmtNum(c.dolar) + " = " + U.fmtARS(c.tuTarjetaUsdEnPesos) : U.fmtARS(0);
+      }],
+      ["g-tar-terceros", "Tarjetas de otros", function (c) { return U.fmtARS(c.totalTerceros); }]
+    ];
+    filasTarjeta.forEach(function (f) {
+      BM.calcs[f[0]] = function () { return f[2](store.calc()); };
+      resumen.appendChild(h("div", { class: "line-item" }, [h("span", { text: f[1] }),
+        h("span", { class: "num amt", dataset: { calc: f[0] } })]));
+    });
+    resumen.appendChild(filaT);
+    resumen.appendChild(h("p", { class: "panel-note", style: "margin-top:12px",
+      text: "Lo de las otras personas en tus tarjetas no cuenta como gasto tuyo. El alquiler compartido de la vista Balance tampoco se suma: cargá tu parte acá, en Fijos." }));
     cont.appendChild(resumen);
   }
 
@@ -828,7 +883,7 @@
     };
     pTot.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Total de tus tarjetas" }), h("span", { class: "num", dataset: { calc: "tar-total" } })]));
     pTot.appendChild(h("p", { class: "panel-note", style: "margin-top:12px",
-      text: "En Gastos podés tener filas “auto” que traen tu parte de las tarjetas y el total de Tarjetas de otros." }));
+      text: "Tu parte de las tarjetas y el total de Tarjetas de otros se suman solos a los gastos del mes." }));
 
     var pPorTarjeta = null;
     if (tarjetas.length > 1) {
@@ -861,7 +916,8 @@
 
     var pAlq = panel(esHipoteca ? "Hipoteca compartida" : "Alquiler compartido");
     pAlq.appendChild(h("p", { class: "panel-note",
-      text: esHipoteca ? "Cómo se reparte la cuota de la hipoteca entre las personas." : "Cómo se reparte el alquiler entre las personas." }));
+      text: (esHipoteca ? "Cómo se reparte la cuota de la hipoteca entre las personas." : "Cómo se reparte el alquiler entre las personas.") +
+        " Es solo para llevar la cuenta: no se suma a los gastos. Tu parte va en Gastos fijos." }));
     var mount = h("div");
     pAlq.appendChild(mount);
     BM.table.render(mount, {
@@ -880,18 +936,41 @@
 
     var pCierre = panel("Cierre del mes");
 
-    var inputBalAnt = h("input", { type: "text", inputmode: "decimal", id: "balance-anterior",
-      value: U.fmtNum(store.mesActual().balanceAnterior, 0) });
-    inputBalAnt.addEventListener("focus", function () { inputBalAnt.value = String(store.mesActual().balanceAnterior || ""); inputBalAnt.select(); });
-    inputBalAnt.addEventListener("input", function () { store.setBalanceAnterior(U.parseNum(inputBalAnt.value)); BM.refreshDerived(); });
-    inputBalAnt.addEventListener("blur", function () { inputBalAnt.value = U.fmtNum(store.mesActual().balanceAnterior, 0); });
-
-    pCierre.appendChild(h("div", { class: "field-row" }, [
-      h("label", { for: "balance-anterior", text: "Balance del mes anterior" }), inputBalAnt
-    ]));
+    /* El balance anterior viene solo del mes anterior. Se carga a mano únicamente en el
+       primer mes, o en uno donde se corta la cadena ("arranque"). */
+    var mesAct = store.mesActual();
+    var esPrimero = store.mesesOrdenados()[0] === mesAct.id;
+    var arranque = store.esArranque();
+    if (arranque) {
+      var inputBalAnt = h("input", { type: "text", inputmode: "decimal", id: "balance-anterior",
+        value: U.fmtNum(mesAct.balanceAnterior) });
+      inputBalAnt.addEventListener("focus", function () {
+        var v = store.mesActual().balanceAnterior;
+        inputBalAnt.value = v ? String(v).replace(".", ",") : ""; inputBalAnt.select();
+      });
+      inputBalAnt.addEventListener("input", function () { store.setBalanceAnterior(U.parseNum(inputBalAnt.value)); BM.refreshDerived(); });
+      inputBalAnt.addEventListener("blur", function () { inputBalAnt.value = U.fmtNum(store.mesActual().balanceAnterior); });
+      pCierre.appendChild(h("div", { class: "field-row" }, [
+        h("label", { for: "balance-anterior", text: esPrimero ? "Balance con el que arrancás" : "Balance anterior (a mano)" }), inputBalAnt
+      ]));
+    } else {
+      BM.calcs["b-anterior"] = function () { return U.fmtARS(store.calc().balanceAnterior); };
+      pCierre.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Balance del mes anterior" }),
+        h("span", { class: "num amt", dataset: { calc: "b-anterior" } })]));
+    }
+    if (!esPrimero) {
+      var chkArranque = h("input", { type: "checkbox", id: "balance-arranque" });
+      chkArranque.checked = arranque;
+      chkArranque.addEventListener("change", function () {
+        store.setBalanceArranque(chkArranque.checked); renderBalance(); BM.refreshDerived();
+      });
+      pCierre.appendChild(h("label", { class: "check-row" }, [chkArranque,
+        h("span", { text: "Cargar a mano el balance anterior de este mes (corta la cuenta con los meses previos)" })]));
+    }
 
     BM.calcs["b-ingresos"] = function () { var c = store.calc(); return U.fmtARS(c.totalIngresos + c.gananciaProyectos); };
     BM.calcs["b-gastos"] = function () { return "−" + U.fmtARS(store.calc().totalGastos).replace("−", ""); };
+    BM.calcs["b-ahorro"] = function () { var v = store.calc().totalAhorroInversion; return (v > 0 ? "−" : v < 0 ? "+" : "") + U.fmtARS(Math.abs(v)); };
     BM.calcs["b-mes"] = function () { return U.fmtARS(store.calc().balanceDelMes); };
     BM.calcs["b-final"] = function () { return U.fmtARS(store.calc().balanceFinal); };
 
@@ -899,6 +978,8 @@
       h("span", { class: "num amt", dataset: { calc: "b-ingresos" } })]));
     pCierre.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Gastos totales" }),
       h("span", { class: "num amt", style: "color:var(--negative)", dataset: { calc: "b-gastos" } })]));
+    pCierre.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Ahorro e inversión del mes" }),
+      h("span", { class: "num amt", dataset: { calc: "b-ahorro" } })]));
     pCierre.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Balance del mes" }),
       h("span", { class: "num amt", dataset: { calc: "b-mes" } })]));
     pCierre.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Balance final" }),
@@ -938,6 +1019,7 @@
     [["alquiler", "Alquiler"], ["hipotecario", "Hipoteca"]].forEach(function (t) {
       tabsVivienda.appendChild(h("button", {
         class: "tab" + (store.getState().config.viviendaTipo === t[0] ? " active" : ""), text: t[1],
+        "aria-pressed": String(store.getState().config.viviendaTipo === t[0]),
         onclick: function () { store.setViviendaTipo(t[0]); renderAjustes(); renderBalance(); }
       }));
     });
@@ -960,18 +1042,18 @@
 
     var pMeses = panel("Meses");
     pMeses.appendChild(h("p", { class: "panel-note",
-      text: "Al crear un mes nuevo podés copiar los gastos fijos y arrastrar el balance final del mes actual. " +
+      text: "Al crear un mes nuevo podés copiar los gastos fijos y seguir la cuenta del balance: cada mes arranca con el balance final del anterior, y se actualiza solo si corregís un mes viejo. " +
         "El ahorro y la inversión acumulados siempre se arrastran solos." }));
     pMeses.appendChild(h("div", { class: "btn-row" }, [
       h("button", { class: "btn primary", text: "+ Nuevo mes", onclick: abrirDialogMes }),
       h("button", { class: "btn", text: "Borrar el mes actual", onclick: function () {
         var id = store.getState().mesActivo;
         if (store.mesesOrdenados().length <= 1) { toast("Tiene que quedar al menos un mes"); return; }
-        var copia = JSON.parse(JSON.stringify(store.mesActual()));
+        var copia = JSON.stringify(store.getState());
         store.borrarMes(id);
         renderTodo();
         toast("Borraste " + U.monthLabel(id), "Deshacer", function () {
-          store.getState().meses[id] = copia; store.setMesActivo(id); renderTodo();
+          store.importJSON(copia); renderTodo();
         });
       } })
     ]));
@@ -1053,13 +1135,13 @@
      DIALOG: nuevo mes
      ========================================================= */
   function construirDialogMes() {
-    var dlg = h("dialog", { id: "dlg-mes" });
+    var dlg = h("dialog", { id: "dlg-mes", "aria-labelledby": "dlg-mes-titulo" });
     var selMes = h("select", { id: "nm-mes" });
     U.MESES.forEach(function (m, i) { selMes.appendChild(h("option", { value: String(i), text: m })); });
     var inpAnio = h("input", { type: "number", id: "nm-anio", min: "2020", max: "2100", style: "width:100px" });
 
     var inner = h("div", { class: "dialog-inner" }, [
-      h("h3", { text: "Nuevo mes" }),
+      h("h3", { id: "dlg-mes-titulo", text: "Nuevo mes" }),
       h("p", { text: "Elegí el mes y qué querés traer del mes actual." }),
       h("div", { class: "field-row" }, [h("label", { for: "nm-mes", text: "Mes" }), selMes]),
       h("div", { class: "field-row" }, [h("label", { for: "nm-anio", text: "Año" }), inpAnio]),
@@ -1072,11 +1154,12 @@
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-estructura", checked: "checked" }),
         h("span", { text: "Copiar la lista de gastos variables y proyectos, en cero" })]),
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-balance", checked: "checked" }),
-        h("span", { text: "Arrastrar el balance final de este mes" })]),
+        h("span", { text: "Seguir la cuenta del balance (si no, el mes nuevo arranca de cero)" })]),
       h("div", { class: "dialog-actions" }, [
         h("button", { class: "btn ghost", text: "Cancelar", onclick: function () { dlg.close(); } }),
         h("button", { class: "btn primary", text: "Crear mes", onclick: function () {
           var id = U.monthId(parseInt(inpAnio.value, 10) || new Date().getFullYear(), parseInt(selMes.value, 10));
+          var existia = !!store.getState().meses[id];
           store.crearMes(id, {
             copiarFijos: document.getElementById("nm-fijos").checked,
             copiarTarjetas: document.getElementById("nm-tarjetas").checked,
@@ -1086,7 +1169,7 @@
           });
           dlg.close();
           renderTodo();
-          toast(U.monthLabel(id) + " creado");
+          toast(existia ? U.monthLabel(id) + " ya existía: te llevé a ese mes" : U.monthLabel(id) + " creado");
         } })
       ])
     ]);
@@ -1111,11 +1194,6 @@
     document.querySelectorAll("[data-calc]").forEach(function (nodo) {
       var fn = BM.calcs[nodo.dataset.calc];
       if (fn) nodo.textContent = fn();
-    });
-    var c = store.calc();
-    document.querySelectorAll("input[data-auto]").forEach(function (inp) {
-      var tipo = inp.dataset.auto;
-      inp.value = U.fmtNum(c.montoDeFila({ auto: tipo }), 0);
     });
     document.querySelectorAll("input[data-calc-cell]").forEach(function (inp) {
       if (inp._compute && inp._row) inp.value = inp._compute(inp._row);
@@ -1199,9 +1277,18 @@
   }
 
   /* ---------------- arranque ---------------- */
+  var escuchandoHash = false;
   function abrirApp() {
     var desdeUrl = location.hash.slice(1);
     if (vista(desdeUrl)) vistaActiva = desdeUrl;
+    if (!escuchandoHash) {
+      escuchandoHash = true;
+      /* botón atrás del navegador / del celular: vuelve a la vista anterior */
+      global.addEventListener("popstate", function () {
+        var id = location.hash.slice(1);
+        if (vista(id) && id !== vistaActiva && document.getElementById("view-" + id)) irA(id);
+      });
+    }
     construirShell();
     renderTodo();
   }
@@ -1209,8 +1296,12 @@
   function sincronizarYPintar() {
     store.sincronizar().then(function (cambio) {
       /* no redibujar mientras se está escribiendo en un campo */
-      var editando = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
-      if (cambio && !editando) renderTodo();
+      if (!cambio) return;
+      var activo = document.activeElement;
+      var editando = activo && /INPUT|SELECT|TEXTAREA/.test(activo.tagName);
+      if (!editando) { renderTodo(); return; }
+      /* la pantalla quedó con datos viejos: se redibuja apenas termine de escribir */
+      activo.addEventListener("blur", function () { setTimeout(renderTodo, 0); }, { once: true });
     });
   }
 

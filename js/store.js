@@ -12,6 +12,10 @@
   var BM = global.BM;
   var U = BM.utils;
   var KEY = "balance-mensual:v1";
+  /* Versión del modelo de datos. 2: las tarjetas se suman siempre al total de gastos
+     (antes dependían de filas "auto" en las listas de gastos). */
+  var VERSION = 2;
+  var LISTAS_AUTO = { tarjetaPesos: "tarjeta en pesos", tarjetaDolares: "tarjeta en dólares", tarjetasTerceros: "tarjetas de otros" };
 
   var state = null;
   var listeners = [];
@@ -19,9 +23,35 @@
 
   /* ---------------- persistencia ---------------- */
 
+  /* v1 -> v2: se sacan las filas "auto" de gastos (ahora las tarjetas cuentan siempre).
+     Si en un mes había consumos que NO se estaban sumando (no tenía su fila auto) o que
+     se sumaban dos veces (fila auto repetida), el total de ese mes cambia: queda un aviso
+     en mes.avisoTarjetas para revisarlo (por ej. filas de ajuste que ya los incluían). */
+  function migrarTarjetasAGastos(mes, tuId) {
+    var veces = {};
+    ["gastosFijos", "gastosVariables"].forEach(function (lista) {
+      mes[lista] = mes[lista].filter(function (row) {
+        if (!row.auto) return true;
+        veces[row.auto] = (veces[row.auto] || 0) + 1;
+        return false;
+      });
+    });
+    var avisos = [];
+    Object.keys(LISTAS_AUTO).forEach(function (lista) {
+      var campo = lista === "tarjetasTerceros" ? "monto" : tuId;
+      var monto = U.sum(mes[lista], campo);
+      if (!monto) return;
+      if (!veces[lista]) avisos.push("La " + LISTAS_AUTO[lista] + " no se estaba sumando a los gastos de este mes; ahora sí.");
+      else if (veces[lista] > 1) avisos.push("La " + LISTAS_AUTO[lista] + " se estaba sumando " + veces[lista] + " veces; ahora se suma una.");
+    });
+    if (avisos.length) mes.avisoTarjetas = avisos;
+  }
+
   /* Completa lo que les falta a datos guardados con versiones anteriores de la app */
   function normalizar(st) {
+    var versionPrevia = Number(st.version) || 1;
     st.config = st.config || {};
+    st.meses = st.meses || {};
     /* personas: antes era {p1,p2}; ahora es una lista, así se puede agregar más de dos.
        Los ids "p1"/"p2" se mantienen para que las filas de tarjeta guardadas sigan sirviendo. */
     if (!Array.isArray(st.config.personas)) {
@@ -38,12 +68,16 @@
       st.config.tarjetas = [{ id: "visa", nombre: "Visa" }];
     }
     var primeraTarjeta = st.config.tarjetas[0].id;
+    var tuId = st.config.personas[0].id;
     Object.keys(st.meses).forEach(function (id) {
       var mes = st.meses[id];
+      mes.id = id;
       ["ingresos", "ahorros", "inversiones", "proyectos", "gastosFijos", "gastosVariables",
        "tarjetaPesos", "tarjetaDolares", "tarjetasTerceros", "alquiler"].forEach(function (lista) {
         if (!Array.isArray(mes[lista])) mes[lista] = [];
       });
+      if (versionPrevia < 2) migrarTarjetasAGastos(mes, tuId);
+      if (typeof mes.balanceAnterior !== "number") mes.balanceAnterior = Number(mes.balanceAnterior) || 0;
       mes.tarjetaPesos.concat(mes.tarjetaDolares).forEach(function (row) {
         if (!row.tarjeta) row.tarjeta = primeraTarjeta;
       });
@@ -64,6 +98,7 @@
       if (mes.inversionAnteriorMoneda !== "USD") mes.inversionAnteriorMoneda = "ARS";
     });
     if (!st.meses[st.mesActivo]) st.mesActivo = Object.keys(st.meses).sort().pop();
+    st.version = VERSION;
     return st;
   }
 
@@ -120,42 +155,80 @@
   }
   function getSync() { return { estado: estadoSync, error: errorSync, pendiente: cambiosSinSubir > 0 }; }
 
+  /* Una subida a la vez: si llega otra mientras hay una en vuelo, se encola una sola
+     más (que sube el estado más nuevo). Así una subida vieja nunca pisa a una nueva. */
+  var subidaEnCurso = null;
+  var otraSubida = false;
   function subir() {
     if (!uid || !BM.nube || !BM.nube.usuario) return Promise.resolve();
     if (global.navigator && global.navigator.onLine === false) { setSync("sin-conexion"); return Promise.resolve(); }
+    if (subidaEnCurso) { otraSubida = true; return subidaEnCurso; }
     var hasta = cambiosSinSubir;
     setSync("guardando");
-    return BM.nube.subir(state).then(function () {
+    subidaEnCurso = BM.nube.subir(state).then(function () {
       cambiosSinSubir -= hasta;
       if (cambiosSinSubir <= 0) { cambiosSinSubir = 0; escribir(clave(":pendiente"), null); }
-      setSync("guardado");
+      setSync(cambiosSinSubir ? "guardando" : "guardado");
     }, function (err) {
+      otraSubida = false;
       var offline = global.navigator && global.navigator.onLine === false;
       setSync(offline ? "sin-conexion" : "error", err && err.message);
+    }).then(function () {
+      subidaEnCurso = null;
+      if (otraSubida) { otraSubida = false; return subir(); }
     });
+    return subidaEnCurso;
   }
 
   /* Al abrir la app o volver a ella. Si hay cambios locales sin subir, ganan ellos;
      si no, manda lo que está en la nube. Devuelve true si cambiaron los datos en pantalla. */
+  /* Un texto por documento (config y cada mes), para ver qué cambió entre dos momentos */
+  function fotoDocs(st) {
+    var docs = { "@config": JSON.stringify(st.config) };
+    Object.keys(st.meses).forEach(function (id) { docs[id] = JSON.stringify(st.meses[id]); });
+    return docs;
+  }
+
   function sincronizar() {
     if (!uid || !BM.nube || !BM.nube.usuario) return Promise.resolve(false);
     if (cambiosSinSubir > 0) return subir().then(function () { return false; });
     setSync("guardando");
+    var edicionesAlBajar = ediciones;
+    var fotoAlBajar = fotoDocs(state);
     return BM.nube.bajar().then(function (remoto) {
       if (!remoto) {
         /* primera vez de esta cuenta: lo que haya en este dispositivo pasa a la nube */
         cambiosSinSubir = 1;
         return subir().then(function () { return false; });
       }
+      var migrado = (Number(remoto.version) || 1) < VERSION;
       remoto.mesActivo = state.mesActivo;
       remoto = normalizar(remoto);
+      var aSubir = migrado;
+      /* Se editó algo mientras se bajaba: se toma la nube, pero los documentos que se
+         tocaron acá (config o meses, incluidos los creados o borrados) quedan como acá.
+         Así no se pisan ni los cambios locales ni los de otros dispositivos. */
+      if (ediciones !== edicionesAlBajar) {
+        var ahora = fotoDocs(state);
+        Object.keys(Object.assign({}, fotoAlBajar, ahora)).forEach(function (k) {
+          if (fotoAlBajar[k] === ahora[k]) return;
+          if (k === "@config") remoto.config = state.config;
+          else if (k in ahora) remoto.meses[k] = state.meses[k];
+          else delete remoto.meses[k];
+        });
+        if (!remoto.meses[remoto.mesActivo]) remoto.mesActivo = state.mesActivo;
+        aSubir = true;
+      }
+      BM.nube.aceptarBajada();
       var antes = JSON.stringify({ c: state.config, m: state.meses });
       var despues = JSON.stringify({ c: remoto.config, m: remoto.meses });
       setSync("guardado");
-      if (antes === despues) return false;
+      if (antes === despues && !aSubir) return false;
       state = remoto;
       escribir(clave(), JSON.stringify(state));
-      return true;
+      /* datos migrados o mezclados: se sube lo que difiere de la nube */
+      if (aSubir) { cambiosSinSubir++; escribir(clave(":pendiente"), "1"); subir(); }
+      return antes !== despues;
     }, function (err) {
       var offline = global.navigator && global.navigator.onLine === false;
       setSync(offline ? "sin-conexion" : "error", err && err.message);
@@ -163,7 +236,9 @@
     });
   }
 
+  var ediciones = 0;            /* cuenta toda edición, se haya subido o no (para sincronizar) */
   function persist() {
+    ediciones++;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () { escribir(clave(), JSON.stringify(state)); }, 250);
     if (uid) {
@@ -200,8 +275,29 @@
     emit();
   }
 
+  /* El balance anterior se carga a mano solo en un mes "de arranque" (el primero, o uno
+     donde se cortó la cadena); en los demás se calcula solo desde el mes anterior. */
   function setBalanceAnterior(valor) {
     mesActual().balanceAnterior = valor || 0;
+    emit();
+  }
+
+  function esArranque(mes) {
+    mes = mes || mesActual();
+    return !!mes.balanceArranque || mesesOrdenados()[0] === mes.id;
+  }
+
+  /* Corta (o vuelve a unir) la cadena del balance en el mes actual. Al cortarla, el
+     número a mano arranca en lo que venía calculado, así no salta nada en pantalla. */
+  function setBalanceArranque(valor) {
+    var mes = mesActual();
+    if (valor) mes.balanceAnterior = calc(mes).balanceAnterior;
+    mes.balanceArranque = !!valor;
+    emit();
+  }
+
+  function descartarAvisoTarjetas() {
+    delete mesActual().avisoTarjetas;
     emit();
   }
 
@@ -302,7 +398,10 @@
     var nuevo = {
       id: id,
       dolar: base ? base.dolar : 1000,
-      balanceAnterior: opciones.arrastrarBalance && base ? calc(base).balanceFinal : 0,
+      /* con "arrastrar", el balance anterior se calcula solo (y sigue los cambios del mes
+         anterior); sin arrastrar, este mes arranca la cuenta de cero */
+      balanceAnterior: 0,
+      balanceArranque: !(opciones.arrastrarBalance && base),
       /* el ahorro y la inversión acumulados siempre siguen del mes anterior: a diferencia
          del balance, no tiene sentido "cortar" la cuenta al crear un mes nuevo */
       ahorroAnterior: base ? calc(base).ahorroFinal : 0,
@@ -334,12 +433,13 @@
     }
 
     function copiar(lista, limpiarMontos) {
+      var personaIds = state.config.personas.map(function (p) { return p.id; });
       return (lista || []).map(function (row) {
         var copia = Object.assign({}, row, { id: U.uid() });
         if (limpiarMontos) {
-          if ("monto" in copia) copia.monto = 0;
-          if ("p1" in copia) copia.p1 = 0;
-          if ("p2" in copia) copia.p2 = 0;
+          ["monto"].concat(personaIds).forEach(function (k) {
+            if (k in copia) { copia[k] = 0; delete copia[k + "Formula"]; }
+          });
         }
         return copia;
       });
@@ -365,6 +465,17 @@
       });
     }
 
+    /* si el mes nuevo queda primero, el que era primero conserva su balance cargado a mano */
+    var primero = mesesOrdenados()[0];
+    if (primero && id < primero) state.meses[primero].balanceArranque = true;
+    /* si queda en el medio y arranca de cero, los meses de después no tienen por qué
+       cambiar: el siguiente se queda con el balance que traía */
+    var siguienteId = mesesOrdenados().filter(function (x) { return x > id; })[0];
+    if (siguienteId && nuevo.balanceArranque) {
+      var sig = state.meses[siguienteId];
+      if (!sig.balanceArranque) { sig.balanceAnterior = calc(sig).balanceAnterior; sig.balanceArranque = true; }
+    }
+
     state.meses[id] = nuevo;
     state.mesActivo = id;
     emit();
@@ -373,6 +484,15 @@
 
   function borrarMes(id) {
     if (Object.keys(state.meses).length <= 1) return false;
+    /* si se borra el primero, el que pasa a ser primero se queda con el balance que traía */
+    var ids = mesesOrdenados();
+    if (ids[0] === id) {
+      var segundo = state.meses[ids[1]];
+      if (!segundo.balanceArranque) {
+        segundo.balanceAnterior = calc(segundo).balanceAnterior;
+        segundo.balanceArranque = true;
+      }
+    }
     delete state.meses[id];
     if (state.mesActivo === id) state.mesActivo = mesesOrdenados().pop();
     emit();
@@ -399,8 +519,31 @@
 
   /* ---------------- cálculos ---------------- */
 
+  /* Todos los totales del mes, incluido el balance que viene encadenado de los anteriores */
   function calc(mes) {
     mes = mes || mesActual();
+    var c = calcMes(mes);
+    c.balanceAnterior = balanceAnteriorDe(mes);
+    c.balanceFinal = c.balanceAnterior + c.balanceDelMes;
+    c.balanceArranque = esArranque(mes);
+    return c;
+  }
+
+  /* Balance con el que arranca el mes: el cargado a mano en el último mes "de arranque"
+     (el primero, o uno donde se cortó la cadena) más el balance de cada mes desde ahí. */
+  function balanceAnteriorDe(mes) {
+    var ids = mesesOrdenados();
+    var idx = ids.indexOf(mes.id);
+    if (idx === -1 || esArranque(mes)) return Number(mes.balanceAnterior) || 0;
+    var inicio = idx - 1;
+    while (inicio > 0 && !state.meses[ids[inicio]].balanceArranque) inicio--;
+    var bal = Number(state.meses[ids[inicio]].balanceAnterior) || 0;
+    for (var i = inicio; i < idx; i++) bal += calcMes(state.meses[ids[i]]).balanceDelMes;
+    return bal;
+  }
+
+  /* Totales de un mes, sin mirar los otros meses */
+  function calcMes(mes) {
     var dolar = Number(mes.dolar) || 0;
 
     function enPesos(row) {
@@ -430,15 +573,6 @@
     var totalTarjetaDolares = (mes.tarjetaDolares || []).reduce(function (a, r) { return a + sumaFila(r); }, 0);
     var totalTerceros = U.sum(mes.tarjetasTerceros, "monto");
 
-    /* Las filas marcadas con "auto" toman su valor de la tarjeta. De tus tarjetas cuenta
-       solo tu parte: la de la otra persona la paga ella. Lo de terceros es todo tuyo. */
-    function montoDeFila(row) {
-      if (row.auto === "tarjetaPesos") return tuTarjetaPesos;
-      if (row.auto === "tarjetaDolares") return tuTarjetaUsd * dolar;
-      if (row.auto === "tarjetasTerceros") return totalTerceros;
-      return Number(row.monto) || 0;
-    }
-
     var tarjetasConfig = (state && state.config.tarjetas) || [];
     var porTarjeta = tarjetasConfig.map(function (t, i) {
       function deEsta(row) { return (row.tarjeta || (tarjetasConfig[0] && tarjetasConfig[0].id)) === t.id; }
@@ -451,26 +585,29 @@
       };
     });
 
-    var totalFijos = (mes.gastosFijos || []).reduce(function (a, r) { return a + montoDeFila(r); }, 0);
-    var totalVariables = (mes.gastosVariables || []).reduce(function (a, r) { return a + montoDeFila(r); }, 0);
-    var totalGastos = totalFijos + totalVariables;
+    /* Gastos = lo cargado en Gastos + tu parte de tus tarjetas (los dólares, al dólar
+       del mes) + lo que le pagás a otros por sus tarjetas. La parte de las otras
+       personas en tus tarjetas no es gasto tuyo. */
+    var totalFijos = U.sum(mes.gastosFijos, "monto");
+    var totalVariables = U.sum(mes.gastosVariables, "monto");
+    var tuTarjetaUsdEnPesos = tuTarjetaUsd * dolar;
+    var totalTarjetas = tuTarjetaPesos + tuTarjetaUsdEnPesos + totalTerceros;
+    var totalGastos = totalFijos + totalVariables + totalTarjetas;
 
     /* Presupuesto mide "fijo" vs "disfrute" por la marca de cada fila, no por en qué lista
-       vive: un gasto de la lista "fijos" puede marcarse disfrute, y viceversa. Las filas
-       "auto" se saltean acá porque su plata ya se cuenta desde las filas de tarjeta que
-       las originan (si no, se contaría dos veces). */
-    function categorizar(lista, montoDeLaFila) {
+       vive: un gasto de la lista "fijos" puede marcarse disfrute, y viceversa. De las
+       tarjetas cuenta solo tu parte, igual que en el total de gastos. */
+    function categorizar(lista, campo) {
       return (lista || []).reduce(function (acc, r) {
-        if (r.auto) return acc;
-        var m = montoDeLaFila ? montoDeLaFila(r) : (Number(r.monto) || 0);
+        var m = Number(r[campo || "monto"]) || 0;
         if (r.disfrute) acc.disfrute += m; else acc.fijo += m;
         return acc;
       }, { fijo: 0, disfrute: 0 });
     }
     var catFijos = categorizar(mes.gastosFijos);
     var catVariables = categorizar(mes.gastosVariables);
-    var catTarjPesos = categorizar(mes.tarjetaPesos, sumaFila);
-    var catTarjUsd = categorizar(mes.tarjetaDolares, sumaFila);
+    var catTarjPesos = tuId ? categorizar(mes.tarjetaPesos, tuId) : { fijo: 0, disfrute: 0 };
+    var catTarjUsd = tuId ? categorizar(mes.tarjetaDolares, tuId) : { fijo: 0, disfrute: 0 };
     var catTerceros = categorizar(mes.tarjetasTerceros);
     var realFijo = catFijos.fijo + catVariables.fijo + catTarjPesos.fijo + catTarjUsd.fijo * dolar + catTerceros.fijo;
     var realDisfrute = catFijos.disfrute + catVariables.disfrute + catTarjPesos.disfrute + catTarjUsd.disfrute * dolar + catTerceros.disfrute;
@@ -479,7 +616,7 @@
       var ing = U.sum(p.ingresos, "monto");
       var gas = U.sum(p.gastos, "monto");
       var netoTotal = ing - gas;
-      var pct = (p.pct === undefined || p.pct === null || p.pct === "") ? 100 : Number(p.pct);
+      var pct = (p.pct === undefined || p.pct === null || p.pct === "" || isNaN(Number(p.pct))) ? 100 : Number(p.pct);
       /* el gasto se resta primero del total del proyecto; recién sobre eso se aplica tu parte
          (para proyectos que se reparten con otra persona, ej. un socio) */
       return { id: p.id, nombre: p.nombre, pct: pct, ingresos: ing, gastos: gas, netoTotal: netoTotal, neto: netoTotal * pct / 100 };
@@ -492,8 +629,10 @@
     var inversionAnteriorPesos = enPesos({ monto: mes.inversionAnterior, moneda: mes.inversionAnteriorMoneda });
     var ahorroFinal = ahorroAnteriorPesos + totalAhorros;
     var inversionFinal = inversionAnteriorPesos + totalInversiones;
-    var balanceDelMes = totalIngresos + gananciaProyectos - totalGastos;
-    var balanceFinal = (Number(mes.balanceAnterior) || 0) + balanceDelMes;
+    /* Lo que se separa para ahorrar o invertir en el mes sale de la plata líquida: se resta
+       del balance (y si se sacó de ahí, el movimiento es negativo y suma). */
+    var totalAhorroInversion = totalAhorros + totalInversiones;
+    var balanceDelMes = totalIngresos + gananciaProyectos - totalGastos - totalAhorroInversion;
 
     /* Presupuesto: cada parte es un % de lo que entró en el mes (ingresos + proyectos).
        Las partes de gastos son un tope (pasarse es malo); ahorro e inversión son una meta. */
@@ -521,8 +660,12 @@
       totalIngresos: totalIngresos,
       totalFijos: totalFijos,
       totalVariables: totalVariables,
+      totalTarjetas: totalTarjetas,
+      tuTarjetaUsdEnPesos: tuTarjetaUsdEnPesos,
       totalGastos: totalGastos,
       pctFijos: totalGastos ? Math.round((totalFijos / totalGastos) * 100) : 0,
+      pctVariables: totalGastos ? Math.round((totalVariables / totalGastos) * 100) : 0,
+      totalAhorroInversion: totalAhorroInversion,
       proyectos: proyectos,
       gananciaProyectos: gananciaProyectos,
       totalAhorros: totalAhorros,
@@ -533,12 +676,11 @@
       presupuesto: presupuesto,
       pctPresupuesto: pctPresupuesto,
       balanceDelMes: balanceDelMes,
-      balanceFinal: balanceFinal,
       totalTarjetaPesos: totalTarjetaPesos, totalTarjetaDolares: totalTarjetaDolares,
       totalTerceros: totalTerceros,
       porPersona: porPersona, tuTarjetaPesos: tuTarjetaPesos, tuTarjetaUsd: tuTarjetaUsd,
       porTarjeta: porTarjeta,
-      montoDeFila: montoDeFila, enPesos: enPesos
+      enPesos: enPesos
     };
   }
 
@@ -576,6 +718,7 @@
     mesActual: mesActual, mesesOrdenados: mesesOrdenados, setMesActivo: setMesActivo,
     personas: personas,
     setDolar: setDolar, setBalanceAnterior: setBalanceAnterior,
+    esArranque: esArranque, setBalanceArranque: setBalanceArranque, descartarAvisoTarjetas: descartarAvisoTarjetas,
     setAhorroAnterior: setAhorroAnterior, setInversionAnterior: setInversionAnterior,
     setAhorroAnteriorMoneda: setAhorroAnteriorMoneda, setInversionAnteriorMoneda: setInversionAnteriorMoneda,
     setViviendaTipo: setViviendaTipo,

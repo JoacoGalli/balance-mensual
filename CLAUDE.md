@@ -81,9 +81,19 @@ icons/            iconos PWA (192, 512, maskable)
 - **Re-render selectivo**: al tipear en un input NO se vuelve a dibujar la tabla (se perdería
   el foco). Se actualizan solo los nodos con `data-calc` vía `BM.refreshDerived()`.
   El re-render completo pasa al cambiar de vista, de mes, o al agregar/borrar filas.
-- **Filas "auto"**: una fila de gasto con `auto: "tarjetaPesos"` o `"tarjetaDolares"` toma su
-  monto de la **parte de la persona 1** (vos) en Tarjetas; la parte de la persona 2 la paga ella.
-  Las de dólares se pesifican con el dólar del mes.
+- **Tarjetas en gastos (modelo v2)**: `calc().totalGastos` = gastos fijos + variables +
+  `totalTarjetas` (tu parte en pesos + tu parte en USD × dólar del mes + tarjetas de otros).
+  Ya no existen las filas "auto" en las listas de gastos: `normalizar()` las saca al migrar
+  datos v1 (`migrarTarjetasAGastos`) y, si el total de un mes cambia (consumos que no se
+  sumaban o filas auto repetidas), deja `mes.avisoTarjetas` (aviso en Gastos, se descarta
+  con "Ya lo revisé"). `state.version` es 2; todo cambio de modelo sube la versión.
+- **Balance encadenado**: `calc().balanceAnterior` se calcula solo = balance final del mes
+  anterior (orden por id). `mes.balanceAnterior` se usa solo en un mes "de arranque": el
+  primero, o uno con `balanceArranque: true` (checkbox en la vista Balance, o crear un mes
+  sin "seguir la cuenta"). `crearMes`/`borrarMes` marcan arranque cuando cambia el primer mes.
+- **Balance del mes** = ingresos + freelance − gastos − (ahorros + inversiones del mes).
+- **Números a la argentina** (`U.numeroAR`/`parseNum`, también dentro de las fórmulas):
+  coma = decimal; punto que agrupa de a 3 = miles ("1.500" = 1500); si no, decimal ("4.99").
 - **Tarjetas**: `config.tarjetas` = `[{id, nombre}]`; cada consumo tiene `tarjeta` (id) y `fijo`.
   La vista Tarjetas muestra una sección por tarjeta, con dos tablas (pesos y dólares) filtradas
   por esa tarjeta vía `cfg.filtro` en `BM.table.render` — la lista real (`mes.tarjetaPesos`)
@@ -95,8 +105,7 @@ icons/            iconos PWA (192, 512, maskable)
   (usando "tu parte" en las tarjetas compartidas) y son los que alimentan las fuentes
   `gastosFijos`/`gastosVariables` de `config.presupuesto` — reemplazan a `totalFijos`/
   `totalVariables`, que siguen existiendo pero ahora son solo para "en qué lista está
-  cada cosa" (Resumen, la vista Gastos), no para Presupuesto. Las filas "auto" no se
-  cuentan acá (ya se cuentan a través de las filas de tarjeta que las originan).
+  cada cosa" (Resumen, la vista Gastos), no para Presupuesto. De las tarjetas cuenta solo tu parte.
 - **Ahorro e inversión acumulados**: `mesActual().ahorroAnterior`/`inversionAnterior`
   siguen siendo editables a mano por mes (a diferencia de `balanceAnterior`, ahora
   `crearMes()` los arrastra siempre, sin depender del checkbox de arrastrar balance).
@@ -118,11 +127,11 @@ icons/            iconos PWA (192, 512, maskable)
   balance del mes; `netoTotal` queda disponible para mostrar el neto completo del proyecto.
 - **Tarjetas de otros** (`mes.tarjetasTerceros`): algo que se compró con la tarjeta de otra
   persona y se le paga en cuotas; no se reparte (es todo tuyo). Misma forma que un gasto simple
-  (`desc, monto, cuota, fijo`); tiene su propio tipo de fila "auto" (`auto: "tarjetasTerceros"`).
+  (`desc, monto, cuota, fijo`); su total entra solo en `totalTarjetas`.
 - **Ahorros e inversiones acumulados**: `mes.ahorroAnterior`/`mes.inversionAnterior` son el total
   de antes de este mes (como `balanceAnterior`); las listas `ahorros`/`inversiones` son el
   *movimiento* del mes (puede ser negativo). `calc().ahorroFinal`/`inversionFinal` = anterior +
-  movimiento. Al crear un mes con "arrastrar balance" también arrastran estos dos. Ojo:
+  movimiento. Al crear un mes siempre arrastran estos dos (se reencadenan con el botón de Ajustes). Ojo:
   **Presupuesto sigue comparando el movimiento del mes** (`totalAhorros`/`totalInversiones`)
   contra el % de meta, no el acumulado — son cálculos distintos aunque compartan la lista.
 - **Mes nuevo** (`store.crearMes`): copia gastos fijos y alquiler con monto; de tarjeta copia los

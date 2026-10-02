@@ -85,10 +85,18 @@
         });
       }
       return pagina(null).then(function () {
-        subido = docs;
+        /* subido se actualiza recién cuando store adopta estos datos (aceptarBajada):
+           si no, una subida posterior podría borrar o pisar lo de otro dispositivo */
+        bajada = docs;
         return estado;
       });
     });
+  };
+
+  var bajada = null;
+  nube.aceptarBajada = function () {
+    if (bajada) subido = bajada;
+    bajada = null;
   };
 
   /* Sube solo los documentos que cambiaron y borra los meses que ya no están, en una sola escritura */

@@ -24,7 +24,8 @@
 
   function valorMostrado(row, col, cfg) {
     var raw = row[col.key];
-    if (col.type === "money") return raw ? U.fmtNum(raw, 0) : "";
+    /* los centavos se muestran si los hay: si no, la suma a mano no da igual que el total */
+    if (col.type === "money") return raw ? U.fmtNum(raw) : "";
     if (col.type === "usd") return raw ? U.fmtNum(raw, 2) : "";
     if (col.type === "pct") return raw !== undefined && raw !== "" ? String(raw) : "";
     return raw === undefined || raw === null ? "" : String(raw);
@@ -57,8 +58,8 @@
       var inicio = i;
       while (i < expr.length && /[0-9.,]/.test(expr[i])) i++;
       if (i === inicio) throw new Error("número esperado");
-      var texto = expr.slice(inicio, i).replace(",", ".");
-      var n = parseFloat(texto);
+      /* misma regla que al escribir un número suelto: "1.500" = 1500, "4,99" = 4,99 */
+      var n = U.numeroAR(expr.slice(inicio, i));
       if (isNaN(n)) throw new Error("número inválido");
       return n;
     }
@@ -167,12 +168,6 @@
           chk.checked = !!row[col.key];
           chk.setAttribute("aria-label", col.label + (row.desc ? ": " + row.desc : ""));
           if (col.title) chk.title = col.title;
-          /* las filas "auto" no tienen plata propia (toman el monto de otro lado):
-             no aplica marcarlas, así que la casilla queda deshabilitada */
-          if (col.key !== "fijo" && row.auto) {
-            chk.disabled = true;
-            chk.title = "No aplica: el monto de esta fila sale de Tarjetas";
-          }
           chk.addEventListener("change", function () {
             store.updateRow(cfg.list, row.id, col.key, chk.checked, cfg.proyectoId);
             BM.refreshDerived();
@@ -206,85 +201,78 @@
         input.placeholder = col.placeholder || "";
         input.setAttribute("aria-label", col.label);
 
-        /* Filas automáticas (totales de tarjeta): solo lectura */
-        var esAuto = row.auto && (col.type === "money" || col.type === "usd");
-        if (esAuto) {
-          input.readOnly = true;
-          input.dataset.auto = row.auto;
-          input.value = U.fmtNum(store.calc().montoDeFila(row), 0);
-        } else {
-          input.value = valorMostrado(row, col, cfg);
-        }
+        input.value = valorMostrado(row, col, cfg);
 
         if (col.type === "money" || col.type === "usd" || col.type === "pct") {
           input.inputMode = "decimal";
         }
 
-        if (!esAuto) {
-          input.addEventListener("focus", function () {
-            input.value = valorEdicion(row, col);
-            /* con una cuenta cargada, el cursor va al final para poder seguir sumando
-               ("=20+23" -> "=20+23+10"); si no, se selecciona todo para reemplazar rápido */
-            if (esNumerica(col) && row[col.key + "Formula"]) {
-              var largo = input.value.length;
-              input.setSelectionRange(largo, largo);
-            } else {
-              input.select();
+        /* Guarda lo escrito: una cuenta ("=20+23") se resuelve recién acá */
+        function confirmar() {
+          if (!esNumerica(col)) return;
+          /* si los datos se recargaron (ej. desde la nube), se edita la fila vigente */
+          row = store.getList(cfg.list, cfg.proyectoId).find(function (x) { return x.id === row.id; }) || row;
+          var texto = input.value.trim();
+          if (texto.charAt(0) === "=") {
+            try {
+              row[col.key] = evaluarFormula(texto.slice(1));
+              row[col.key + "Formula"] = texto;
+            } catch (e) {
+              if (BM.ui && BM.ui.toast) BM.ui.toast("Esa cuenta no se entiende: “" + texto + "”");
+              /* se queda como estaba: no tocamos row[col.key] */
             }
-          });
-
-          input.addEventListener("input", function () {
-            if (esNumerica(col) && input.value.trim().charAt(0) === "=") {
-              return; /* cuenta a medio escribir: se resuelve recién al confirmar */
-            }
-            var v = esNumerica(col) ? U.parseNum(input.value) : input.value;
-            store.updateRow(cfg.list, row.id, col.key, v, cfg.proyectoId);
-            BM.refreshDerived();
-          });
-
-          input.addEventListener("blur", function () {
-            if (esNumerica(col)) {
-              var texto = input.value.trim();
-              if (texto.charAt(0) === "=") {
-                try {
-                  row[col.key] = evaluarFormula(texto.slice(1));
-                  row[col.key + "Formula"] = texto;
-                } catch (e) {
-                  if (BM.ui && BM.ui.toast) BM.ui.toast("Esa cuenta no se entiende: “" + texto + "”");
-                  /* se queda como estaba: no tocamos row[col.key] */
-                }
-              } else {
-                row[col.key] = U.parseNum(texto);
-                delete row[col.key + "Formula"];
-              }
-              store.emit();
-              BM.refreshDerived();
-            }
-            input.value = valorMostrado(row, col, cfg);
-          });
-
-          input.addEventListener("keydown", function (e) {
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            var filas = Array.prototype.slice.call(tbody.children);
-            var idx = filas.indexOf(tr);
-            if (idx === filas.length - 1) {
-              agregarFila();
-            } else {
-              var sig = filas[idx + 1].querySelectorAll(".cell-input")[colIndex];
-              if (sig) sig.focus();
-            }
-          });
+          } else {
+            row[col.key] = U.parseNum(texto);
+            delete row[col.key + "Formula"];
+          }
+          store.emit();
+          BM.refreshDerived();
         }
+
+        input.addEventListener("focus", function () {
+          input.value = valorEdicion(row, col);
+          /* con una cuenta cargada, el cursor va al final para poder seguir sumando
+             ("=20+23" -> "=20+23+10"); si no, se selecciona todo para reemplazar rápido */
+          if (esNumerica(col) && row[col.key + "Formula"]) {
+            var largo = input.value.length;
+            input.setSelectionRange(largo, largo);
+          } else {
+            input.select();
+          }
+        });
+
+        input.addEventListener("input", function () {
+          if (esNumerica(col) && input.value.trim().charAt(0) === "=") {
+            return; /* cuenta a medio escribir: se resuelve recién al confirmar */
+          }
+          var v = esNumerica(col) ? U.parseNum(input.value) : input.value;
+          store.updateRow(cfg.list, row.id, col.key, v, cfg.proyectoId);
+          BM.refreshDerived();
+        });
+
+        input.addEventListener("blur", function () {
+          if (!input.isConnected) return; /* la tabla ya se redibujó */
+          confirmar();
+          input.value = valorMostrado(row, col, cfg);
+        });
+
+        input.addEventListener("keydown", function (e) {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          var filas = Array.prototype.slice.call(tbody.children);
+          var idx = filas.indexOf(tr);
+          if (idx === filas.length - 1) {
+            /* la tabla se redibuja al agregar: hay que guardar antes, porque el
+               input sale del DOM sin pasar por blur y se perdería una cuenta */
+            confirmar();
+            agregarFila();
+          } else {
+            var sig = filas[idx + 1].querySelectorAll(".cell-input")[colIndex];
+            if (sig) sig.focus();
+          }
+        });
 
         td.appendChild(input);
-
-        if (esAuto) {
-          var badge = el("span", "badge auto", "auto");
-          badge.title = "Se calcula solo desde la sección Tarjetas: tu parte de los consumos";
-          badge.style.marginLeft = "6px";
-          td.appendChild(badge);
-        }
 
         tr.appendChild(td);
       });
@@ -294,7 +282,7 @@
       var del = el("button", "row-del", "×");
       del.type = "button";
       del.title = "Borrar fila";
-      del.setAttribute("aria-label", "Borrar fila");
+      del.setAttribute("aria-label", "Borrar fila" + (row.desc ? ": " + row.desc : ""));
       del.disabled = !puedeBorrar;
       if (!puedeBorrar) del.title = "Tiene que quedar al menos una fila";
       del.addEventListener("click", function () {
@@ -367,5 +355,5 @@
     mount.appendChild(foot);
   }
 
-  BM.table = { render: render };
+  BM.table = { render: render, evaluarFormula: evaluarFormula };
 })(window);

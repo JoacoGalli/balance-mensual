@@ -39,18 +39,34 @@
     });
   }
 
-  /* Acepta "1.234,56", "1234.56", "$ 1.234", "1234" */
+  /* Número escrito a la argentina -> number. La coma es el decimal; el punto es
+     separador de miles cuando agrupa de a tres ("1.500" = 1500, "1.234.567"),
+     y decimal en cualquier otro caso ("4.99" = 4,99, "0.500" = 0,5).
+     Acepta "$ 1.234,56", "US$ 4,99", "1234.56", "-1.500". NaN si no es un número. */
+  function numeroAR(str) {
+    var s = String(str).replace(/[^\d.,\-]/g, "");
+    if (!s || !/\d/.test(s)) return NaN;
+    var neg = s.charAt(0) === "-";
+    s = s.replace(/-/g, "");
+    if (s.indexOf(",") !== -1) {
+      s = s.replace(/\./g, "");
+      if (s.indexOf(",") !== s.lastIndexOf(",")) return NaN;
+      s = s.replace(",", ".");
+    } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
+      s = s.replace(/\./g, "");
+    } else if (s.indexOf(".") !== s.lastIndexOf(".")) {
+      return NaN;
+    }
+    var n = Number(s);
+    if (isNaN(n)) return NaN;
+    return neg ? -n : n;
+  }
+
+  /* Igual que numeroAR, pero lo que no se entiende vale 0 (para inputs que se guardan al tipear) */
   function parseNum(str) {
     if (typeof str === "number") return str;
     if (!str) return 0;
-    var s = String(str).replace(/[^\d.,\-]/g, "").trim();
-    if (!s) return 0;
-    if (s.indexOf(",") !== -1) {
-      s = s.replace(/\./g, "").replace(",", ".");
-    } else if ((s.match(/\./g) || []).length > 1) {
-      s = s.replace(/\./g, "");
-    }
-    var n = parseFloat(s);
+    var n = numeroAR(str);
     return isNaN(n) ? 0 : n;
   }
 
@@ -74,7 +90,7 @@
 
   BM.utils = {
     MESES: MESES, uid: uid, fmtARS: fmtARS, fmtUSD: fmtUSD, fmtNum: fmtNum,
-    parseNum: parseNum, monthId: monthId, monthLabel: monthLabel, monthShort: monthShort, sum: sum
+    parseNum: parseNum, numeroAR: numeroAR, monthId: monthId, monthLabel: monthLabel, monthShort: monthShort, sum: sum
   };
 
   /* Punto de partida de una cuenta nueva: el mes actual vacío */
@@ -85,16 +101,11 @@
     meses[id] = {
       id: id, dolar: 0, balanceAnterior: 0,
       ingresos: [], ahorros: [], inversiones: [], proyectos: [],
-      gastosFijos: [],
-      gastosVariables: [
-        { id: uid(), desc: "Resumen tarjeta (pesos)", monto: 0, auto: "tarjetaPesos" },
-        { id: uid(), desc: "Resumen tarjeta (dólares)", monto: 0, auto: "tarjetaDolares" },
-        { id: uid(), desc: "Resumen tarjetas de otros", monto: 0, auto: "tarjetasTerceros" }
-      ],
+      gastosFijos: [], gastosVariables: [],
       tarjetaPesos: [], tarjetaDolares: [], tarjetasTerceros: [], alquiler: []
     };
     return {
-      version: 1,
+      version: 2,
       config: {
         personas: [{ id: "p1", nombre: "Vos" }],
         viviendaTipo: "alquiler",
@@ -113,7 +124,7 @@
   function r(obj) { obj.id = uid(); return obj; }
 
   BM.seed = {
-    version: 1,
+    version: 2,
     config: {
       personas: [{ id: "p1", nombre: "Ana" }, { id: "p2", nombre: "Martín" }],
       viviendaTipo: "alquiler",
@@ -135,21 +146,19 @@
         proyectos: [{ id: uid(), nombre: "Estudio web", ingresos: [r({ desc: "Sitio para cliente", monto: 95000 })], gastos: [] }],
         gastosFijos: [r({ desc: "Alquiler", monto: 380000 }), r({ desc: "Monotributo", monto: 120000 }),
                       r({ desc: "Servicios", monto: 78000 })],
-        gastosVariables: [r({ desc: "Supermercado", monto: 138000 }),
-                          r({ desc: "Resumen tarjeta (pesos)", monto: 0, auto: "tarjetaPesos" })],
+        gastosVariables: [r({ desc: "Supermercado", monto: 138000 })],
         tarjetaPesos: [r({ desc: "Varios", p1: 95000, p2: 41000, cuota: "" })],
         tarjetaDolares: [r({ desc: "Suscripciones", p1: 25, p2: 0, cuota: "" })],
         alquiler: [r({ persona: "Ana", monto: 190000, pct: 50 }), r({ persona: "Martín", monto: 190000, pct: 50 })]
       },
       "2026-07": {
-        id: "2026-07", dolar: 1480, balanceAnterior: 198000,
+        id: "2026-07", dolar: 1480,
         ingresos: [r({ fuente: "Sueldo", monto: 1800, moneda: "USD" })],
         ahorros: [], inversiones: [],
         proyectos: [{ id: uid(), nombre: "Estudio web", ingresos: [r({ desc: "Mantenimiento mensual", monto: 104000 })], gastos: [] }],
         gastosFijos: [r({ desc: "Alquiler", monto: 400000 }), r({ desc: "Monotributo", monto: 125000 }),
                       r({ desc: "Servicios", monto: 82000 })],
-        gastosVariables: [r({ desc: "Supermercado", monto: 152000 }),
-                          r({ desc: "Resumen tarjeta (pesos)", monto: 0, auto: "tarjetaPesos" })],
+        gastosVariables: [r({ desc: "Supermercado", monto: 152000 })],
         tarjetaPesos: [r({ desc: "Varios", p1: 110000, p2: 52000, cuota: "" })],
         tarjetaDolares: [r({ desc: "Suscripciones", p1: 25, p2: 0, cuota: "" })],
         alquiler: [r({ persona: "Ana", monto: 200000, pct: 50 }), r({ persona: "Martín", monto: 200000, pct: 50 })]
@@ -157,7 +166,6 @@
       "2026-08": {
         id: "2026-08",
         dolar: 1526,
-        balanceAnterior: 245300,
         ahorroAnterior: 720000,
         inversionAnterior: 410000,
         ingresos: [
@@ -195,9 +203,6 @@
           r({ desc: "Streaming", monto: 18900 })
         ],
         gastosVariables: [
-          r({ desc: "Resumen tarjeta (pesos)", monto: 0, auto: "tarjetaPesos" }),
-          r({ desc: "Resumen tarjeta (dólares)", monto: 0, auto: "tarjetaDolares" }),
-          r({ desc: "Resumen tarjetas de otros", monto: 0, auto: "tarjetasTerceros" }),
           r({ desc: "Supermercado", monto: 145300 }),
           r({ desc: "Gimnasio", monto: 42000 }),
           r({ desc: "Salidas", monto: 60000 })
