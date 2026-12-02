@@ -13,9 +13,19 @@
   var U = BM.utils;
   var KEY = "balance-mensual:v1";
   /* Versión del modelo de datos. 2: las tarjetas se suman siempre al total de gastos
-     (antes dependían de filas "auto" en las listas de gastos). */
-  var VERSION = 2;
+     (antes dependían de filas "auto" en las listas de gastos). 3: config.hipoteca. */
+  var VERSION = 3;
   var LISTAS_AUTO = { tarjetaPesos: "tarjeta en pesos", tarjetaDolares: "tarjeta en dólares", tarjetasTerceros: "tarjetas de otros" };
+
+  /* Crédito hipotecario UVA. capitalUva manda si está cargado; si no, sale de
+     montoPesos / UVA del día de otorgamiento. cuotaUvaBanco (opcional) pisa la
+     cuota calculada, para usar el número exacto que informa el banco. */
+  var HIPOTECA_VACIA = {
+    montoPesos: 0, fechaOtorgamiento: "", capitalUva: 0,
+    tna: 0, plazoMeses: 0, primeraCuota: "", sistema: "frances",
+    cuotaUvaBanco: 0, seguros: 0, pct: 100,
+    primeraCuotaPesos: 0      /* la primera suele ser distinta (días de interés extra): el monto exacto del banco */
+  };
 
   var state = null;
   var listeners = [];
@@ -61,6 +71,7 @@
     }
     if (!st.config.personas.length) st.config.personas = [{ id: "p1", nombre: "Vos" }];
     if (st.config.viviendaTipo !== "hipotecario") st.config.viviendaTipo = "alquiler";
+    st.config.hipoteca = Object.assign({}, HIPOTECA_VACIA, st.config.hipoteca || {});
     if (!Array.isArray(st.config.presupuesto)) {
       st.config.presupuesto = JSON.parse(JSON.stringify(BM.seed.config.presupuesto));
     }
@@ -324,6 +335,89 @@
   function setViviendaTipo(tipo) {
     state.config.viviendaTipo = tipo === "hipotecario" ? "hipotecario" : "alquiler";
     emit();
+  }
+
+  /* ---------------- hipoteca UVA ---------------- */
+
+  function setHipoteca(campo, valor) {
+    if (!(campo in HIPOTECA_VACIA)) return;
+    state.config.hipoteca[campo] = valor;
+    emit();
+  }
+
+  /* fecha "YYYY-MM-DD" + n meses, con el día recortado al largo del mes (31/1 + 1 = 28/2) */
+  function sumarMeses(fecha, n) {
+    var p = fecha.split("-").map(Number);
+    var y = p[0], m = p[1] - 1 + n;
+    y += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+    var ultimo = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return y + "-" + String(m + 1).padStart(2, "0") + "-" + String(Math.min(p[2], ultimo)).padStart(2, "0");
+  }
+
+  /* Cronograma completo del crédito. uvaEn(fecha) -> {valor, estimado} | null
+     (lo da BM.cotizaciones). Devuelve { faltan: [...] } si faltan datos para calcular. */
+  function cronogramaHipoteca(uvaEn) {
+    var hp = state.config.hipoteca;
+    var faltan = [];
+    var capital = Number(hp.capitalUva) || 0;
+    var uvaOtorg = null;
+    if (!capital && hp.montoPesos && hp.fechaOtorgamiento) {
+      uvaOtorg = uvaEn(hp.fechaOtorgamiento);
+      if (uvaOtorg) capital = hp.montoPesos / uvaOtorg.valor;
+    }
+    if (!capital) faltan.push("el capital (en UVAs, o el monto en pesos y la fecha en que se otorgó)");
+    if (!(hp.plazoMeses > 0)) faltan.push("el plazo en meses");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(hp.primeraCuota || "")) faltan.push("la fecha de la primera cuota");
+    if (!(hp.tna > 0) && !(hp.cuotaUvaBanco > 0)) faltan.push("la tasa (TNA)");
+    if (faltan.length) return { faltan: faltan };
+
+    var n = Math.round(hp.plazoMeses);
+    var i = (Number(hp.tna) || 0) / 100 / 12;
+    var aleman = hp.sistema === "aleman";
+    var cuotaFrancesa = i ? capital * i / (1 - Math.pow(1 + i, -n)) : capital / n;
+    if (!aleman && hp.cuotaUvaBanco > 0) cuotaFrancesa = Number(hp.cuotaUvaBanco);
+    var pct = (hp.pct === undefined || hp.pct === null ? 100 : Number(hp.pct)) / 100;
+    var seguros = Number(hp.seguros) || 0;
+
+    var saldo = capital, cuotas = [];
+    for (var k = 1; k <= n && saldo > 1e-6; k++) {
+      var interes = saldo * i;
+      var amort = aleman ? capital / n : cuotaFrancesa - interes;
+      if (k === n || amort > saldo) amort = saldo;
+      var cuotaUva = amort + interes;
+      saldo -= amort;
+      var fecha = sumarMeses(hp.primeraCuota, k - 1);
+      var uva = uvaEn(fecha);
+      var pesos = uva ? cuotaUva * uva.valor + seguros : null;
+      var informada = k === 1 && hp.primeraCuotaPesos > 0;
+      if (informada) pesos = Number(hp.primeraCuotaPesos);
+      cuotas.push({
+        n: k, fecha: fecha, mesId: fecha.slice(0, 7),
+        cuotaUva: cuotaUva, interesUva: interes, amortUva: amort, saldoUva: Math.max(saldo, 0),
+        uva: uva ? uva.valor : null, estimado: informada ? false : (uva ? uva.estimado : true), informada: informada,
+        pesos: pesos, tuParte: pesos === null ? null : pesos * pct
+      });
+    }
+    return { capitalUva: capital, uvaOtorgamiento: uvaOtorg, plazo: n, cuotas: cuotas, pct: pct * 100 };
+  }
+
+  /* Pone (o actualiza) la cuota en los gastos fijos del mes activo. La fila queda
+     marcada con hipoteca:true para encontrarla de nuevo (y se copia al mes siguiente). */
+  function cargarCuotaHipoteca(monto, desc) {
+    var lista = mesActual().gastosFijos;
+    var fila = lista.find(function (r) { return r.hipoteca; });
+    if (fila) {
+      fila.monto = Math.round(monto);
+      fila.desc = desc;
+      delete fila.montoFormula;
+    } else {
+      lista.unshift({ id: U.uid(), desc: desc, monto: Math.round(monto), disfrute: false, hipoteca: true });
+    }
+    emit();
+  }
+
+  function filaHipoteca() {
+    return mesActual().gastosFijos.find(function (r) { return r.hipoteca; }) || null;
   }
 
   /* ---------------- CRUD de filas ----------------
@@ -722,6 +816,8 @@
     setAhorroAnterior: setAhorroAnterior, setInversionAnterior: setInversionAnterior,
     setAhorroAnteriorMoneda: setAhorroAnteriorMoneda, setInversionAnteriorMoneda: setInversionAnteriorMoneda,
     setViviendaTipo: setViviendaTipo,
+    setHipoteca: setHipoteca, cronogramaHipoteca: cronogramaHipoteca,
+    cargarCuotaHipoteca: cargarCuotaHipoteca, filaHipoteca: filaHipoteca,
     getList: getList, updateRow: updateRow, addRow: addRow, deleteRow: deleteRow,
     addProyecto: addProyecto, updateProyecto: updateProyecto, deleteProyecto: deleteProyecto,
     crearMes: crearMes, borrarMes: borrarMes,

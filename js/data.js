@@ -105,7 +105,7 @@
       tarjetaPesos: [], tarjetaDolares: [], tarjetasTerceros: [], alquiler: []
     };
     return {
-      version: 2,
+      version: 3,
       config: {
         personas: [{ id: "p1", nombre: "Vos" }],
         viviendaTipo: "alquiler",
@@ -124,7 +124,7 @@
   function r(obj) { obj.id = uid(); return obj; }
 
   BM.seed = {
-    version: 2,
+    version: 3,
     config: {
       personas: [{ id: "p1", nombre: "Ana" }, { id: "p2", nombre: "Martín" }],
       viviendaTipo: "alquiler",

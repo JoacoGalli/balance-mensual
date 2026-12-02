@@ -27,7 +27,7 @@ A futuro la idea es venderla: cuentas con login de Google, cada usuario con sus 
   la app es chica y así el deploy es copiar archivos.
 - **Scripts clásicos, no módulos ES**, para que también funcione con `file://`.
   Todo cuelga del namespace `window.BM`. El orden de carga importa:
-  SDK de Firebase → `data.js` → `firebase-config.js` → `nube.js` → `store.js` → `table.js` → `app.js`.
+  SDK de Firebase → `data.js` → `cotizaciones.js` → `firebase-config.js` → `nube.js` → `store.js` → `table.js` → `app.js`.
 - **Persistencia:** `localStorage` siempre (cache, abre al instante, anda offline) + **Firestore**
   cuando hay sesión. Sin config de Firebase (o con `file://`) la app funciona local, sin login.
 - **Firebase** (proyecto `balance-mensual-joaco`, Firestore en `southamerica-east1`):
@@ -51,11 +51,12 @@ index.html        shell para localhost / GitHub Pages (registra el service worke
 artifact.html     mismo shell sin <html>/<head>, solo para publicar como Artifact de Claude
 css/styles.css    tokens de color (tema claro y oscuro) + componentes
 js/data.js        utilidades de formato/parseo, datos de ejemplo (BM.seed) y cuenta nueva (BM.estadoVacio)
+js/cotizaciones.js     dólar blue y UVA desde APIs públicas, con cache local (BM.cotizaciones)
 js/firebase-config.js  config web de Firebase (pública por diseño; null = modo local)
 js/nube.js        login con Google y lectura/escritura en Firestore por REST (BM.nube)
 js/store.js       estado, cache local + sync, CRUD de filas, cálculos derivados (BM.store)
 js/table.js       componente de tabla editable reutilizable (BM.table.render)
-js/app.js         shell, navegación y render de las 8 vistas
+js/app.js         shell, navegación y render de las 10 vistas
 dev.sh            levanta un servidor local y abre el navegador
 sw.js             service worker (red primero, cache de respaldo; nunca cachea la API de Firestore)
 firestore.rules   reglas de seguridad de Firestore
@@ -147,6 +148,20 @@ icons/            iconos PWA (192, 512, maskable)
   con `minRows: 1` (nunca se puede borrar la última).
 - **`normalizar()` en store.js** completa lo que les falta a datos guardados con versiones
   anteriores (ej. `inversiones`, `config.presupuesto`). Todo campo nuevo del modelo pasa por ahí.
+- **Cotizaciones** (`js/cotizaciones.js`): blue de hoy de dolarapi.com, históricos de blue y UVA
+  de api.argentinadatos.com, y el UVA de los próximos días de la API v4 del BCRA (variable 31;
+  el BCRA publica el UVA hasta el 15 del mes siguiente). Todas con CORS abierto. Cache en
+  `localStorage` (`balance-mensual:cotizaciones`, no se sube a la nube), se refresca si tiene más
+  de 1 h. `uvaEn(fecha)` da el publicado o, a futuro, lo proyecta con el ritmo de los últimos 30 días
+  (`estimado: true`). La vista Cotizaciones tiene los dos gráficos (SVG a mano, sin librería) y un
+  botón para usar el blue como dólar del mes.
+- **Hipoteca UVA** (`config.hipoteca`, vale para todos los meses): capital en UVAs (o un monto en pesos
+  + su fecha, en `montoPesos`/`fechaOtorgamiento`: el otorgado o el saldo del home banking), TNA, plazo, primera cuota, sistema francés/alemán, cuota del banco
+  opcional (pisa la calculada), monto en pesos de la primera cuota (`primeraCuotaPesos`, trae días de
+  interés extra), seguros en pesos y `pct` (tu parte). `store.cronogramaHipoteca(uvaEn)`
+  arma todas las cuotas; la vista Hipoteca muestra la del mes activo y la lleva a Gastos fijos con
+  `store.cargarCuotaHipoteca()` (fila marcada `hipoteca: true`; se copia al mes siguiente y se
+  actualiza con el botón). No se suma sola a los gastos.
 - **La vista va en la URL** (`#presupuesto`), así recargar o compartir el link abre la misma vista.
 
 ## Diseño
@@ -172,8 +187,8 @@ y la instalación como PWA.
 Publicada en GitHub Pages: https://joacogalli.github.io/balance-mensual/
 (repo público `JoacoGalli/balance-mensual`, deploy automático desde `main`).
 
-Con login de Google y datos en Firestore. Ocho vistas (Resumen, Ingresos, Freelance, Gastos,
-Presupuesto, Tarjetas, Alquiler y balance, Ajustes), edición de todas las tablas, alta/baja de filas,
+Con login de Google y datos en Firestore. Diez vistas (Resumen, Ingresos, Freelance, Gastos,
+Presupuesto, Tarjetas, Alquiler y balance, Hipoteca, Cotizaciones, Ajustes), edición de todas las tablas, alta/baja de filas,
 creación de meses nuevos copiando los gastos fijos y arrastrando el balance, export/import
 de un JSON con todos los datos, tema claro y oscuro, y layout mobile con nav inferior.
 

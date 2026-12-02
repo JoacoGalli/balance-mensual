@@ -1,11 +1,12 @@
 /* Service worker mínimo: cachea el shell para que la app abra sin conexión.
    Al cambiar archivos, subí el número de CACHE para forzar la actualización. */
-var CACHE = "balance-mensual-v11";
+var CACHE = "balance-mensual-v12";
 var ASSETS = [
   "./",
   "./index.html",
   "./css/styles.css",
   "./js/data.js",
+  "./js/cotizaciones.js",
   "./js/firebase-config.js",
   "./js/nube.js",
   "./js/store.js",

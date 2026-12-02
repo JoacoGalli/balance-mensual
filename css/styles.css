@@ -498,6 +498,38 @@ dialog::backdrop{background:rgba(43,15,12,.5);}
 }
 .toast.show{opacity:1; transform:translateX(-50%) translateY(0); visibility:visible;}
 
+/* ---------- hipoteca ---------- */
+.hip-monto{font-family:var(--display); font-stretch:118%; font-weight:850; font-size:clamp(1.9rem, 4vw, 2.5rem); letter-spacing:-.03em; margin:0;}
+.hip-cuenta{margin:2px 0 10px; color:var(--ink-2); font-size:.9rem;}
+.hip-faltan{margin:0 0 12px; padding-left:20px; font-size:.9rem; line-height:1.6;}
+.hip-ayuda{font-size:.8rem; color:var(--ink-3); margin:2px 0 8px; line-height:1.45;}
+#view-hipoteca .field-row input[type="text"]{text-align:right; width:150px;}
+.cronograma-scroll{overflow-x:auto;}
+.cronograma{width:100%; border-collapse:collapse; font-size:.88rem;}
+.cronograma th{font-size:.74rem; font-weight:600; color:var(--ink-3); text-align:right; padding:6px 8px; border-bottom:1px solid var(--border-strong); white-space:nowrap;}
+.cronograma td{text-align:right; padding:7px 8px; border-bottom:1px solid var(--border); white-space:nowrap;}
+.cronograma .left{text-align:left;}
+.cronograma tbody tr:last-child td{border-bottom:none;}
+.cronograma tr.actual td{background:var(--accent-soft); font-weight:650;}
+.cronograma td.estimado{color:var(--ink-3);}
+
+/* ---------- cotizaciones ---------- */
+.cotiz-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:18px;}
+.cotiz-tile{display:flex; flex-direction:column; align-items:flex-start; gap:4px;}
+.cotiz-label{font-size:.84rem; color:var(--ink-2); font-weight:600;}
+.cotiz-valor{font-family:var(--display); font-stretch:118%; font-weight:850; font-size:clamp(1.8rem, 4vw, 2.3rem); letter-spacing:-.03em;}
+.cotiz-sub{font-size:.82rem; color:var(--ink-3); margin-bottom:6px;}
+.cotiz-charts{grid-template-columns:1fr 1fr;}
+@media (max-width:920px){ .cotiz-charts{grid-template-columns:1fr;} }
+.lchart{position:relative;}
+.lchart svg{display:block; touch-action:pan-y; cursor:crosshair;}
+.lchart-tip{
+  display:none; position:absolute; top:0; flex-direction:column; gap:1px; pointer-events:none;
+  background:var(--paper-raised); border:1px solid var(--border-strong); border-radius:9px;
+  padding:6px 10px; box-shadow:var(--shadow-pop); font-size:.8rem; color:var(--ink); white-space:nowrap;
+}
+.lchart-tip-fecha{color:var(--ink-3); font-size:.74rem;}
+
 /* ---------- mobile ---------- */
 .bottom-nav{display:none;}
 .mobile-topbar{display:none; align-items:center; justify-content:space-between; gap:10px; margin-bottom:18px;}
@@ -530,7 +562,7 @@ dialog::backdrop{background:rgba(43,15,12,.5);}
     background:var(--rail); border-top:1px solid var(--rail-line);
     padding:6px 4px calc(6px + env(safe-area-inset-bottom)); z-index:40;
   }
-  /* ocho vistas no entran en 400px: la barra scrollea de costado */
+  /* las vistas no entran en 400px: la barra scrollea de costado */
   .bottom-nav{overflow-x:auto; scrollbar-width:none; scroll-snap-type:x proximity;}
   .bottom-nav::-webkit-scrollbar{display:none;}
   .bottom-nav .nav-item{

@@ -16,6 +16,8 @@
     presupuesto: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 A9 9 0 1 0 21 12 H12 Z"/><path d="M15 3.5 A9 9 0 0 1 20.5 9 H15 Z"/></svg>',
     tarjetas: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10 H21.5"/><path d="M6 15 H10"/></svg>',
     balance: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 V22"/><path d="M5 6 H19"/><path d="M5 6 L2.5 12 A2.5 3 0 0 0 7.5 12 Z"/><path d="M19 6 L16.5 12 A2.5 3 0 0 0 21.5 12 Z"/></svg>',
+    hipoteca: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 L12 3.5 L21 11"/><path d="M5.5 9 V20 H18.5 V9"/><path d="M10 20 V14 H14 V20"/></svg>',
+    cotizaciones: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3 V21 H21"/><path d="M7 15 L11 10 L14 13 L20 6"/></svg>',
     ajustes: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4L5.3 5.3"/></svg>'
   };
 
@@ -27,6 +29,8 @@
     { id: "presupuesto", label: "Presupuesto", titulo: "Presupuesto",   sub: "Qué parte de lo que entra va a cada cosa, y cómo vas este mes." },
     { id: "tarjetas", label: "Tarjetas", titulo: "Tarjetas",             sub: "Tus tarjetas en pesos y en dólares, con el corte por persona, las cuotas y lo fijo." },
     { id: "balance",  label: "Balance",  titulo: "Alquiler y balance",   sub: "El reparto del alquiler y cómo cierra el mes." },
+    { id: "hipoteca", label: "Hipoteca", titulo: "Hipoteca",             sub: "Tu crédito UVA: cuántas UVAs pagás cada mes y cuánto da en pesos." },
+    { id: "cotizaciones", label: "Cotizaciones", titulo: "Cotizaciones", sub: "Dólar blue y UVA de hoy, y cómo vinieron." },
     { id: "ajustes",  label: "Ajustes",  titulo: "Ajustes",              sub: "Personas, meses y copia de seguridad de tus datos." }
   ];
   function vista(id) { return VISTAS.find(function (v) { return v.id === id; }); }
@@ -196,6 +200,7 @@
     /* Resumen y Presupuesto se dibujan enteros: al entrar, con los datos de ahora */
     if (id === "resumen") renderResumen();
     if (id === "presupuesto") dibujarPresupuesto();
+    if (id === "cotizaciones") dibujarCotizaciones();
     document.querySelectorAll(".nav-item").forEach(function (b) {
       var activo = b.dataset.view === id;
       b.classList.toggle("active", activo);
@@ -989,6 +994,391 @@
   }
 
   /* =========================================================
+     VISTA: HIPOTECA (crédito UVA)
+     ========================================================= */
+  function fmtFecha(f) {
+    if (!f) return "";
+    var p = f.split("-");
+    return p[2] + "/" + p[1] + "/" + p[0];
+  }
+  function fmtUva(n, dec) { return U.fmtNum(n, dec === undefined ? 2 : dec) || "0"; }
+  function fmtPesosUva(n) { return "$" + (U.fmtNum(n, 2) || "0"); }
+
+  var verTodasLasCuotas = false;
+
+  function renderHipoteca() {
+    var cont = document.getElementById("view-hipoteca");
+    if (!cont) return;
+    cont.innerHTML = "";
+    cont.appendChild(encabezado(vista("hipoteca")));
+    var izq = h("div", { id: "hip-resultado" });
+    cont.appendChild(h("div", { class: "panels" }, [izq, h("div", {}, [panelDatosCredito()])]));
+    pintarHipoteca();
+  }
+
+  /* Lo calculado (cuota del mes, saldo, cronograma). Se redibuja solo, sin tocar el
+     formulario de la derecha, así no se pierde el foco al tipear los datos. */
+  function pintarHipoteca() {
+    var box = document.getElementById("hip-resultado");
+    if (!box) return;
+    box.innerHTML = "";
+    var cot = BM.cotizaciones;
+    var mes = store.mesActual();
+    var nombreMes = U.monthLabel(mes.id);
+    var hayUva = cot && cot.datos().uva.length;
+
+    if (!hayUva) {
+      var pEsp = panel("Cuota de " + nombreMes);
+      pEsp.appendChild(h("p", { class: "panel-note", text: "Trayendo el valor del UVA… Hace falta conexión la primera vez." }));
+      box.appendChild(pEsp);
+      return;
+    }
+
+    var cron = store.cronogramaHipoteca(cot.uvaEn);
+    if (cron.faltan) {
+      var pFalta = panel("Cuota de " + nombreMes);
+      pFalta.appendChild(h("p", { class: "panel-note", text: "Para calcular la cuota faltan estos datos del crédito (en el panel de al lado):" }));
+      pFalta.appendChild(h("ul", { class: "hip-faltan" }, cron.faltan.map(function (f) { return h("li", { text: f }); })));
+      pFalta.appendChild(h("p", { class: "panel-note", text: "Están en el contrato del crédito (mutuo hipotecario) o en el detalle del préstamo en el home banking." }));
+      box.appendChild(pFalta);
+      return;
+    }
+
+    var cuotas = cron.cuotas;
+    var cuota = cuotas.find(function (c) { return c.mesId === mes.id; });
+    var pMes = panel("Cuota de " + nombreMes, cuota ? h("span", { class: "count", text: "cuota " + cuota.n + " de " + cron.plazo }) : null);
+
+    if (!cuota) {
+      var antes = mes.id < cuotas[0].mesId;
+      pMes.appendChild(h("p", { class: "panel-note", text: antes
+        ? "Este mes todavía no hay cuota: la primera vence el " + fmtFecha(cuotas[0].fecha) + "."
+        : "El crédito ya está pagado: la última cuota fue el " + fmtFecha(cuotas[cuotas.length - 1].fecha) + "." }));
+    } else {
+      var hp = store.getState().config.hipoteca;
+      pMes.appendChild(h("p", { class: "hip-monto num", text: U.fmtARS(cuota.pesos) }));
+      pMes.appendChild(h("p", { class: "hip-cuenta num", text: cuota.informada
+        ? "Monto informado por el banco (la primera cuota trae días de interés extra)"
+        : fmtUva(cuota.cuotaUva) + " UVAs × " + fmtPesosUva(cuota.uva) + (hp.seguros ? " + seguros" : "") }));
+      pMes.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Vence" }), h("span", { class: "num amt", text: fmtFecha(cuota.fecha) })]));
+      pMes.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Cuota en UVAs" }),
+        h("span", { class: "num amt", text: fmtUva(cuota.cuotaUva) + " (" + fmtUva(cuota.interesUva) + " de interés)" })]));
+      pMes.appendChild(h("div", { class: "line-item" }, [h("span", { text: "UVA del " + fmtFecha(cuota.fecha) }),
+        h("span", { html: '<span class="badge ' + (cuota.estimado ? "warning" : "ok") + '">' + (cuota.estimado ? "estimado" : "publicado") +
+          '</span> <span class="num amt">' + fmtPesosUva(cuota.uva) + "</span>" })]));
+      if (hp.seguros && !cuota.informada) {
+        pMes.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Seguros y gastos" }), h("span", { class: "num amt", text: U.fmtARS(hp.seguros) })]));
+      }
+      if (cron.pct !== 100) {
+        pMes.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Tu parte (" + U.fmtNum(cron.pct) + "%)" }),
+          h("span", { class: "num", text: U.fmtARS(cuota.tuParte) })]));
+      }
+      if (cuota.estimado) {
+        pMes.appendChild(h("p", { class: "panel-note", style: "margin-top:12px", text:
+          "El UVA de ese día todavía no se publicó: se estima con el ritmo del último mes (" +
+          U.fmtNum(cot.ritmoMensual() * 100, 1) + "% mensual). El BCRA lo publica alrededor del 7 del mes anterior." }));
+      }
+
+      /* llevarla a Gastos fijos de este mes */
+      var fila = store.filaHipoteca();
+      var monto = Math.round(cuota.tuParte);
+      var desc = "Cuota hipoteca " + cuota.n + "/" + cron.plazo + (cuota.estimado ? " (estimada)" : "");
+      var acciones = h("div", { class: "btn-row" });
+      if (fila && Math.abs((Number(fila.monto) || 0) - monto) < 1 && fila.desc === desc) {
+        acciones.appendChild(h("span", { class: "badge ok", text: "Ya está en Gastos fijos de " + nombreMes }));
+      } else {
+        acciones.appendChild(h("button", { class: "btn primary small",
+          text: fila ? "Actualizar en Gastos fijos (" + U.fmtARS(fila.monto) + " → " + U.fmtARS(monto) + ")" : "Poner en Gastos fijos de " + nombreMes,
+          onclick: function () {
+            store.cargarCuotaHipoteca(monto, desc);
+            renderGastos(); pintarHipoteca(); BM.refreshDerived();
+            toast("Cuota cargada en Gastos fijos de " + nombreMes);
+          } }));
+      }
+      pMes.appendChild(acciones);
+    }
+    box.appendChild(pMes);
+
+    /* --- cómo va el crédito --- */
+    var uvaHoy = cot.uvaHoy();
+    var pagadas = cuotas.filter(function (c) { return c.fecha <= cot.hoy(); });
+    var saldo = pagadas.length ? pagadas[pagadas.length - 1].saldoUva : cron.capitalUva;
+    var pEstado = panel("El crédito hoy");
+    function enPesosHoy(uvas) { return uvaHoy ? " · " + U.fmtARS(uvas * uvaHoy.valor) : ""; }
+    pEstado.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Capital prestado" }),
+      h("span", { class: "num amt", text: fmtUva(cron.capitalUva, 0) + " UVAs" + enPesosHoy(cron.capitalUva) })]));
+    pEstado.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Cuotas vencidas" }),
+      h("span", { class: "num amt", text: pagadas.length + " de " + cron.plazo })]));
+    pEstado.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Lo que falta pagar de capital" }),
+      h("span", { class: "num", text: fmtUva(saldo, 0) + " UVAs" + enPesosHoy(saldo) })]));
+    pEstado.appendChild(h("p", { class: "panel-note", style: "margin-top:10px", text:
+      "En pesos, a UVA de hoy (" + (uvaHoy ? fmtPesosUva(uvaHoy.valor) : "sin dato") + "). Es una estimación: el banco puede redondear distinto." }));
+    box.appendChild(pEstado);
+
+    /* --- cronograma --- */
+    var desde = cuotas.findIndex(function (c) { return c.mesId >= mes.id; });
+    if (desde < 0) desde = cuotas.length;
+    var lista = verTodasLasCuotas ? cuotas : cuotas.slice(desde, desde + 12);
+    var pCron = panel(verTodasLasCuotas ? "Todas las cuotas" : "Próximas cuotas", h("button", {
+      class: "btn ghost small", text: verTodasLasCuotas ? "Ver solo las próximas" : "Ver las " + cuotas.length,
+      onclick: function () { verTodasLasCuotas = !verTodasLasCuotas; pintarHipoteca(); }
+    }));
+    if (!lista.length) {
+      pCron.appendChild(h("p", { class: "panel-note", text: "No quedan cuotas." }));
+    } else {
+      var tabla = h("table", { class: "cronograma" });
+      tabla.appendChild(h("thead", {}, [h("tr", {}, ["N°", "Vence", "UVAs", "UVA", "En pesos"].map(function (t, i) {
+        return h("th", { class: i < 2 ? "left" : "", text: t });
+      }))]));
+      var tb = h("tbody");
+      lista.forEach(function (c) {
+        tb.appendChild(h("tr", { class: c.mesId === mes.id ? "actual" : "" }, [
+          h("td", { class: "left num", text: String(c.n) }),
+          h("td", { class: "left num", text: fmtFecha(c.fecha) }),
+          h("td", { class: "num", text: fmtUva(c.cuotaUva) }),
+          h("td", { class: "num" + (c.estimado ? " estimado" : ""), text: fmtPesosUva(c.uva) }),
+          h("td", { class: "num" + (c.estimado ? " estimado" : ""), text: U.fmtARS(c.tuParte) })
+        ]));
+      });
+      tabla.appendChild(tb);
+      pCron.appendChild(h("div", { class: "cronograma-scroll" }, [tabla]));
+      pCron.appendChild(h("p", { class: "panel-note", style: "margin-top:10px", text:
+        "En gris, los valores estimados: el UVA a futuro se proyecta con el ritmo del último mes, así que cuanto más lejos, menos preciso." +
+        (cron.pct !== 100 ? " Los montos en pesos son tu parte (" + U.fmtNum(cron.pct) + "%)." : "") }));
+    }
+    box.appendChild(pCron);
+  }
+
+  function panelDatosCredito() {
+    var hp = store.getState().config.hipoteca;
+    var p = panel("Datos del crédito");
+    p.appendChild(h("p", { class: "panel-note", text:
+      "Los sacás del contrato o del detalle del préstamo en el home banking. Se guardan con tu cuenta y valen para todos los meses." }));
+
+    function campoNum(id, label, campo, dec, ayuda) {
+      function val() { return store.getState().config.hipoteca[campo]; }
+      var inp = h("input", { type: "text", inputmode: "decimal", id: id, value: val() ? U.fmtNum(val(), dec) : "" });
+      inp.addEventListener("focus", function () { var v = val(); inp.value = v ? String(v).replace(".", ",") : ""; inp.select(); });
+      inp.addEventListener("input", function () { store.setHipoteca(campo, U.parseNum(inp.value)); pintarHipoteca(); });
+      inp.addEventListener("blur", function () { inp.value = val() ? U.fmtNum(val(), dec) : ""; });
+      if (ayuda) inp.setAttribute("placeholder", ayuda);
+      p.appendChild(h("div", { class: "field-row" }, [h("label", { for: id, text: label }), inp]));
+    }
+    function campoFecha(id, label, campo) {
+      var inp = h("input", { type: "date", id: id, value: hp[campo] || "" });
+      inp.addEventListener("change", function () { store.setHipoteca(campo, inp.value); pintarHipoteca(); });
+      p.appendChild(h("div", { class: "field-row" }, [h("label", { for: id, text: label }), inp]));
+    }
+
+    campoNum("hip-montopesos", "Capital en pesos", "montoPesos", 2);
+    campoFecha("hip-otorg", "Fecha de ese monto", "fechaOtorgamiento");
+    campoNum("hip-capital", "Capital en UVAs", "capitalUva", undefined, "opcional");
+    p.appendChild(h("p", { class: "hip-ayuda", text:
+      "El monto prestado (con la fecha en que se otorgó) o el saldo que muestra el home banking (con la fecha de hoy, si todavía no pagaste ninguna cuota): se pasa a UVAs con el UVA de esa fecha. Si sabés el capital en UVAs, cargalo y manda ese." }));
+    campoNum("hip-tna", "Tasa nominal anual (%)", "tna");
+    campoNum("hip-plazo", "Plazo (meses)", "plazoMeses", 0);
+    campoFecha("hip-primera", "Vence la primera cuota", "primeraCuota");
+
+    var sel = h("select", { id: "hip-sistema", class: "moneda-select" });
+    [["frances", "Francés (cuota fija en UVAs)"], ["aleman", "Alemán (cuota que baja)"]].forEach(function (o) {
+      var opt = h("option", { value: o[0], text: o[1] });
+      if (hp.sistema === o[0]) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener("change", function () { store.setHipoteca("sistema", sel.value); pintarHipoteca(); });
+    p.appendChild(h("div", { class: "field-row" }, [h("label", { for: "hip-sistema", text: "Sistema" }), sel]));
+
+    campoNum("hip-primerapesos", "Monto de la primera cuota ($)", "primeraCuotaPesos", 2, "opcional");
+    campoNum("hip-cuotabanco", "Cuota en UVAs según el banco", "cuotaUvaBanco", undefined, "opcional");
+    campoNum("hip-seguros", "Seguros y gastos por mes ($)", "seguros", 0, "opcional");
+    campoNum("hip-pct", "Tu parte de la cuota (%)", "pct");
+    p.appendChild(h("p", { class: "hip-ayuda", text:
+      "La primera cuota suele ser distinta (cobra los días desde la firma): si el banco ya te la informó, cargala y se usa ese monto. Casi todos los créditos UVA son sistema francés. Si pagan la cuota entre dos, poné tu porcentaje: es lo que se lleva a tus gastos." }));
+    return p;
+  }
+
+  /* =========================================================
+     VISTA: COTIZACIONES (dólar blue y UVA)
+     ========================================================= */
+  var RANGOS = [["1m", "1 mes", 31], ["6m", "6 meses", 183], ["1a", "1 año", 366], ["5a", "5 años", 1827], ["todo", "Todo", 0]];
+  var rangoCot = "6m";
+
+  function renderCotizaciones() {
+    var cont = document.getElementById("view-cotizaciones");
+    if (!cont) return;
+    cont.innerHTML = "";
+    var cot = BM.cotizaciones;
+    var d = cot.datos();
+
+    var btnAct = h("button", { class: "btn ghost small", text: "Actualizar", onclick: function () {
+      btnAct.disabled = true; btnAct.textContent = "Actualizando…";
+      cot.cargar(true).then(function () { toast("Cotizaciones al día"); })
+        .catch(function () { toast("No se pudieron traer las cotizaciones"); renderCotizaciones(); });
+    } });
+    cont.appendChild(encabezado(vista("cotizaciones"), btnAct));
+
+    /* --- hoy --- */
+    var tiles = h("div", { class: "cotiz-grid" });
+    var blue = d.blueHoy;
+    var tBlue = h("div", { class: "panel cotiz-tile" }, [
+      h("span", { class: "cotiz-label", text: "Dólar blue · venta" }),
+      h("span", { class: "cotiz-valor num", text: blue ? U.fmtARS(blue.venta) : "—" }),
+      h("span", { class: "cotiz-sub num", text: blue ? "Compra " + U.fmtARS(blue.compra) + " · " + horaCot(blue.fecha) : "Sin datos todavía" })
+    ]);
+    if (blue) {
+      var mes = store.mesActual();
+      if (Number(mes.dolar) !== blue.venta) {
+        tBlue.appendChild(h("button", { class: "btn small", text: "Usar como dólar de " + U.monthLabel(mes.id), onclick: function () {
+          store.setDolar(blue.venta); pintarDolar(); renderCotizaciones(); dibujarCotizaciones(); BM.refreshDerived();
+          toast("Dólar de " + U.monthLabel(mes.id) + ": " + U.fmtARS(blue.venta));
+        } }));
+      } else {
+        tBlue.appendChild(h("span", { class: "badge ok", text: "Es el dólar de " + U.monthLabel(mes.id) }));
+      }
+    }
+    tiles.appendChild(tBlue);
+
+    var uvaHoy = cot.uvaHoy();
+    var ultUva = d.uva.length ? d.uva[d.uva.length - 1] : null;
+    tiles.appendChild(h("div", { class: "panel cotiz-tile" }, [
+      h("span", { class: "cotiz-label", text: "UVA de hoy" }),
+      h("span", { class: "cotiz-valor num", text: uvaHoy ? fmtPesosUva(uvaHoy.valor) : "—" }),
+      h("span", { class: "cotiz-sub num", text: uvaHoy
+        ? "Sube " + U.fmtNum(cot.ritmoMensual() * 100, 1) + "% por mes · publicado hasta el " + fmtFecha(ultUva[0])
+        : "Sin datos todavía" })
+    ]));
+    cont.appendChild(tiles);
+
+    /* --- rango, compartido por los dos gráficos --- */
+    var tabs = h("div", { class: "tabs" });
+    RANGOS.forEach(function (r) {
+      tabs.appendChild(h("button", { class: "tab" + (rangoCot === r[0] ? " active" : ""), text: r[1],
+        "aria-pressed": String(rangoCot === r[0]),
+        onclick: function () { rangoCot = r[0]; renderCotizaciones(); dibujarCotizaciones(); } }));
+    });
+    cont.appendChild(tabs);
+
+    var pUva = panel("UVA", h("span", { class: "count num", id: "var-uva" }));
+    pUva.appendChild(h("div", { class: "lchart", id: "chart-uva" }));
+    pUva.appendChild(h("div", { class: "chart-caption" }, [
+      h("span", { text: "La línea punteada son los días que el BCRA ya publicó por adelantado." })
+    ]));
+    var pBlue = panel("Dólar blue (venta)", h("span", { class: "count num", id: "var-blue" }));
+    pBlue.appendChild(h("div", { class: "lchart", id: "chart-blue" }));
+    cont.appendChild(h("div", { class: "panels cotiz-charts" }, [h("div", {}, [pUva]), h("div", {}, [pBlue])]));
+
+    cont.appendChild(h("p", { class: "panel-note", text:
+      "Fuentes: dolarapi.com (blue de hoy), argentinadatos.com (históricos) y BCRA (UVA). " +
+      (d.actualizado ? "Actualizado " + horaCot(d.actualizado) + "." : "") }));
+  }
+
+  function horaCot(f) {
+    var d = new Date(f);
+    if (isNaN(d)) return "";
+    var hoyStr = new Date().toDateString() === d.toDateString();
+    var hora = d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+    return hoyStr ? "hoy " + hora : d.toLocaleDateString("es-AR") + " " + hora;
+  }
+
+  function dibujarCotizaciones() {
+    var d = BM.cotizaciones.datos();
+    var hoy = BM.cotizaciones.hoy();
+    dibujarLinea("chart-uva", "var-uva", d.uva, { fmt: fmtPesosUva, hoy: hoy, nombre: "UVA" });
+    dibujarLinea("chart-blue", "var-blue", d.blue, { fmt: U.fmtARS, nombre: "Dólar blue" });
+  }
+
+  /* Gráfico de línea de una sola serie, con cursor y tooltip. serie = [[fecha, valor]] */
+  function dibujarLinea(boxId, varId, serieCompleta, opts) {
+    var box = document.getElementById(boxId);
+    if (!box) return;
+    var rango = RANGOS.find(function (r) { return r[0] === rangoCot; });
+    var serie = serieCompleta;
+    if (rango[2] && serie.length) {
+      var ref = opts.hoy || serie[serie.length - 1][0];
+      var desdeD = new Date(ref + "T00:00:00Z"); desdeD.setUTCDate(desdeD.getUTCDate() - rango[2]);
+      var desde = desdeD.toISOString().slice(0, 10);
+      serie = serie.filter(function (p) { return p[0] >= desde; });
+    }
+    if (serie.length < 2) { box.innerHTML = '<p class="panel-note">Sin datos todavía.</p>'; return; }
+
+    /* variación en el período (hasta hoy, sin contar lo publicado por adelantado) */
+    var ultIdx = opts.hoy ? BM.cotizaciones.indiceHasta(serie, opts.hoy) : serie.length - 1;
+    if (ultIdx < 1) ultIdx = serie.length - 1;
+    var variacion = serie[ultIdx][1] / serie[0][1] - 1;
+    var nodoVar = document.getElementById(varId);
+    if (nodoVar) nodoVar.textContent = (variacion >= 0 ? "+" : "−") + U.fmtNum(Math.abs(variacion) * 100, 1) + "% en el período";
+
+    /* con muchos puntos se toma uno cada tanto (siempre el último) */
+    var paso = Math.ceil(serie.length / 360);
+    var pts = serie.filter(function (p, i) { return i % paso === 0 || i === serie.length - 1; });
+
+    var w = Math.max(280, box.clientWidth || 560), hgt = 210, padL = 4, padR = 4, padT = 22, padB = 24;
+    var vals = pts.map(function (p) { return p[1]; });
+    var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    var margen = (max - min) * 0.08 || max * 0.05 || 1;
+    min -= margen; max += margen;
+    function X(i) { return padL + (i / (pts.length - 1)) * (w - padL - padR); }
+    function Y(v) { return padT + (1 - (v - min) / (max - min)) * (hgt - padT - padB); }
+
+    var corte = opts.hoy ? pts.findIndex(function (p) { return p[0] > opts.hoy; }) : -1;
+    function camino(desde, hasta) {
+      var s = "";
+      for (var i = desde; i <= hasta; i++) s += (i === desde ? "M" : "L") + X(i).toFixed(1) + " " + Y(pts[i][1]).toFixed(1);
+      return s;
+    }
+
+    var svg = '<svg viewBox="0 0 ' + w + " " + hgt + '" width="100%" height="' + hgt + '" role="img" aria-label="' + opts.nombre +
+      ", de " + fmtFecha(pts[0][0]) + " a " + fmtFecha(pts[pts.length - 1][0]) + '">';
+    /* grilla: 3 líneas con su valor arriba, a la izquierda */
+    [max - margen, (max + min) / 2, min + margen].forEach(function (v) {
+      var y = Y(v).toFixed(1);
+      svg += '<line x1="' + padL + '" x2="' + (w - padR) + '" y1="' + y + '" y2="' + y + '" stroke="var(--border)" stroke-width="1"/>';
+      svg += '<text x="' + padL + '" y="' + (y - 5) + '" font-size="10.5" fill="var(--ink-3)" stroke="var(--paper-raised)" stroke-width="4" paint-order="stroke" font-family="Archivo, sans-serif">' + opts.fmt(v) + "</text>";
+    });
+    if (corte > 0) {
+      svg += '<path d="' + camino(0, corte - 1) + '" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+      svg += '<path d="' + camino(corte - 1, pts.length - 1) + '" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="4 4" stroke-linecap="round"/>';
+    } else {
+      svg += '<path d="' + camino(0, pts.length - 1) + '" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+    }
+    /* fechas: primera y última */
+    svg += '<text x="' + padL + '" y="' + (hgt - 6) + '" font-size="10.5" fill="var(--ink-3)" font-family="Archivo, sans-serif">' + fmtFecha(pts[0][0]) + "</text>";
+    svg += '<text x="' + (w - padR) + '" y="' + (hgt - 6) + '" text-anchor="end" font-size="10.5" fill="var(--ink-3)" font-family="Archivo, sans-serif">' + fmtFecha(pts[pts.length - 1][0]) + "</text>";
+    /* cursor */
+    svg += '<g class="lchart-cursor" style="display:none"><line y1="' + padT + '" y2="' + (hgt - padB) + '" stroke="var(--ink-3)" stroke-width="1"/>' +
+      '<circle r="5" fill="var(--brand)" stroke="var(--paper-raised)" stroke-width="2"/></g>';
+    svg += "</svg>";
+    box.innerHTML = svg;
+    var tip = h("div", { class: "lchart-tip", role: "status" });
+    box.appendChild(tip);
+
+    var nodoSvg = box.querySelector("svg");
+    var cursor = box.querySelector(".lchart-cursor");
+    function mover(ev) {
+      var r = nodoSvg.getBoundingClientRect();
+      var x = (ev.clientX - r.left) * (w / r.width);
+      var i = Math.round((x - padL) / (w - padL - padR) * (pts.length - 1));
+      i = Math.max(0, Math.min(pts.length - 1, i));
+      var cx = X(i), cy = Y(pts[i][1]);
+      cursor.style.display = "";
+      cursor.querySelector("line").setAttribute("x1", cx);
+      cursor.querySelector("line").setAttribute("x2", cx);
+      cursor.querySelector("circle").setAttribute("cx", cx);
+      cursor.querySelector("circle").setAttribute("cy", cy);
+      tip.innerHTML = "";
+      tip.appendChild(h("span", { class: "lchart-tip-fecha", text: fmtFecha(pts[i][0]) + (opts.hoy && pts[i][0] > opts.hoy ? " · publicado por adelantado" : "") }));
+      tip.appendChild(h("strong", { class: "num", text: opts.fmt(pts[i][1]) }));
+      tip.style.display = "flex";
+      var px = cx * (r.width / w);
+      var izquierda = px > r.width / 2;
+      tip.style.left = izquierda ? "" : (px + 12) + "px";
+      tip.style.right = izquierda ? (r.width - px + 12) + "px" : "";
+    }
+    nodoSvg.addEventListener("pointermove", mover);
+    nodoSvg.addEventListener("pointerdown", mover);
+    nodoSvg.addEventListener("pointerleave", function () { cursor.style.display = "none"; tip.style.display = "none"; });
+  }
+
+  /* =========================================================
      VISTA: AJUSTES
      ========================================================= */
   function renderAjustes() {
@@ -1211,6 +1601,8 @@
     renderPresupuesto();
     renderTarjetas();
     renderBalance();
+    renderHipoteca();
+    renderCotizaciones();
     renderAjustes();
     var cantMeses = store.mesesOrdenados().length;
     var usuario = BM.nube && BM.nube.usuario;
@@ -1291,6 +1683,35 @@
     }
     construirShell();
     renderTodo();
+    traerCotizaciones();
+  }
+
+  /* Cotizaciones (UVA y blue): al abrir, al volver a la app y con el botón Actualizar.
+     Cuando llegan se redibujan Hipoteca y Cotizaciones; si se está escribiendo en el
+     formulario del crédito, solo la parte calculada, para no perder el foco. */
+  var cotizacionesEscuchando = false;
+  function traerCotizaciones() {
+    if (!BM.cotizaciones) return;
+    if (!cotizacionesEscuchando) {
+      cotizacionesEscuchando = true;
+      BM.cotizaciones.alActualizar(function () {
+        var activo = document.activeElement;
+        var vistaHip = document.getElementById("view-hipoteca");
+        if (vistaHip && activo && vistaHip.contains(activo) && /INPUT|SELECT/.test(activo.tagName)) pintarHipoteca();
+        else renderHipoteca();
+        renderCotizaciones();
+        if (vistaActiva === "cotizaciones") dibujarCotizaciones();
+      });
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible") BM.cotizaciones.cargar().catch(function () { /* sin conexión: queda la cache */ });
+      });
+      var resizeTimer = null;
+      global.addEventListener("resize", function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function () { if (vistaActiva === "cotizaciones") dibujarCotizaciones(); }, 150);
+      });
+    }
+    BM.cotizaciones.cargar().catch(function () { /* sin conexión: queda la cache */ });
   }
 
   function sincronizarYPintar() {
