@@ -87,7 +87,7 @@ icons/            iconos PWA (192, 512, maskable)
   Ya no existen las filas "auto" en las listas de gastos: `normalizar()` las saca al migrar
   datos v1 (`migrarTarjetasAGastos`) y, si el total de un mes cambia (consumos que no se
   sumaban o filas auto repetidas), deja `mes.avisoTarjetas` (aviso en Gastos, se descarta
-  con "Ya lo revisé"). `state.version` es 2; todo cambio de modelo sube la versión.
+  con "Ya lo revisé"). `state.version` es 4; todo cambio de modelo sube la versión.
 - **Balance encadenado**: `calc().balanceAnterior` se calcula solo = balance final del mes
   anterior (orden por id). `mes.balanceAnterior` se usa solo en un mes "de arranque": el
   primero, o uno con `balanceArranque: true` (checkbox en la vista Balance, o crear un mes
@@ -135,7 +135,21 @@ icons/            iconos PWA (192, 512, maskable)
   movimiento. Al crear un mes siempre arrastran estos dos (se reencadenan con el botón de Ajustes). Ojo:
   **Presupuesto sigue comparando el movimiento del mes** (`totalAhorros`/`totalInversiones`)
   contra el % de meta, no el acumulado — son cálculos distintos aunque compartan la lista.
-- **Mes nuevo** (`store.crearMes`): copia gastos fijos y alquiler con monto; de tarjeta copia los
+- **Cuentas del mes y Día a día** (modelo v4): en la UI, `gastosFijos` se llama **"Cuentas del mes"**
+  y `gastosVariables` **"Día a día"** (los nombres internos no cambiaron). Cada cuenta tiene
+  `pagado` y `fechaPago`. `calc().totalFijos` (y `realFijo`/`realDisfrute` de Presupuesto) suman
+  **solo lo pagado**; lo pendiente va en `pendienteFijos`/`cantPendientes`, y `balanceSiPagasTodo` =
+  balance del mes − pendiente. La pestaña Cuentas es un checklist ("Por pagar" con botón Pagar, que
+  pide el monto, acepta `=20+23` y guarda la fecha con `store.pagarCuenta`; "Pagado" con ↶ =
+  `store.despagarCuenta`). "Editar cuentas" muestra la tabla de siempre para agregar/borrar/renombrar.
+  `crearMes` copia las cuentas como por pagar (monto de referencia, sin fecha); los datos previos
+  migran como pagados. Al crear un mes desde el diálogo, la fila de la hipoteca pasa sola a la cuota
+  de ese mes (`actualizarCuotaHipotecaDelMes` en app.js). Los meses se siguen creando a mano.
+- **Necesario / Gusto** (`row.disfrute`, false = Necesario): en la UI es una etiqueta que se toca para
+  alternar (columna tipo `etiqueta` de `BM.table`, `COL_TIPO` en app.js), en cuentas, día a día y
+  tarjetas. Presupuesto llama a sus partes "Necesidades"/"Gustos" (`normalizar` renombra los nombres
+  de fábrica viejos). El "fijo" de las tarjetas se muestra como "Se repite": "fijo" ya no se usa en la UI.
+- **Mes nuevo** (`store.crearMes`): copia gastos fijos (pendientes de pago) y alquiler con monto; de tarjeta copia los
   consumos `fijo` y las cuotas que siguen, avanzando la cuota ("5/9" → "6/9"; la última no pasa).
   Se muestran como solo lectura con un badge.
 - **Personas dinámicas**: `config.personas` es una lista `[{id, nombre}, ...]`, no hay tope de

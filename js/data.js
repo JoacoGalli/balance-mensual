@@ -105,7 +105,7 @@
       tarjetaPesos: [], tarjetaDolares: [], tarjetasTerceros: [], alquiler: []
     };
     return {
-      version: 3,
+      version: 4,
       config: {
         personas: [{ id: "p1", nombre: "Vos" }],
         viviendaTipo: "alquiler",
@@ -124,15 +124,15 @@
   function r(obj) { obj.id = uid(); return obj; }
 
   BM.seed = {
-    version: 3,
+    version: 4,
     config: {
       personas: [{ id: "p1", nombre: "Ana" }, { id: "p2", nombre: "Martín" }],
       viviendaTipo: "alquiler",
       /* Reparto ideal de lo que entra cada mes. fuente: de qué lista sale el monto real */
       tarjetas: [{ id: "visa", nombre: "Visa" }, { id: "master", nombre: "Mastercard" }],
       presupuesto: [
-        { id: "pres-fijos", nombre: "Gastos fijos", pct: 60, fuente: "gastosFijos" },
-        { id: "pres-variables", nombre: "Gastos variables", pct: 15, fuente: "gastosVariables" },
+        { id: "pres-fijos", nombre: "Necesidades", pct: 60, fuente: "gastosFijos" },
+        { id: "pres-variables", nombre: "Gustos", pct: 15, fuente: "gastosVariables" },
         { id: "pres-inversiones", nombre: "Inversiones", pct: 10, fuente: "inversiones" },
         { id: "pres-ahorros", nombre: "Ahorros", pct: 15, fuente: "ahorros" }
       ]

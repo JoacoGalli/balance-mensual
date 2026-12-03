@@ -13,8 +13,9 @@
   var U = BM.utils;
   var KEY = "balance-mensual:v1";
   /* Versión del modelo de datos. 2: las tarjetas se suman siempre al total de gastos
-     (antes dependían de filas "auto" en las listas de gastos). 3: config.hipoteca. */
-  var VERSION = 3;
+     (antes dependían de filas "auto" en las listas de gastos). 3: config.hipoteca.
+     4: gastos fijos con casilla "pagado" (los pendientes no suman hasta pagarlos). */
+  var VERSION = 4;
   var LISTAS_AUTO = { tarjetaPesos: "tarjeta en pesos", tarjetaDolares: "tarjeta en dólares", tarjetasTerceros: "tarjetas de otros" };
 
   /* Crédito hipotecario UVA. capitalUva manda si está cargado; si no, sale de
@@ -75,6 +76,11 @@
     if (!Array.isArray(st.config.presupuesto)) {
       st.config.presupuesto = JSON.parse(JSON.stringify(BM.seed.config.presupuesto));
     }
+    /* v4: "fijo/variable" pasó a "necesario/gusto"; solo se renombran los nombres de fábrica */
+    var NOMBRES_NUEVOS = { "Gastos fijos": "Necesidades", "Gastos variables": "Gustos" };
+    st.config.presupuesto.forEach(function (parte) {
+      if (NOMBRES_NUEVOS[parte.nombre]) parte.nombre = NOMBRES_NUEVOS[parte.nombre];
+    });
     if (!Array.isArray(st.config.tarjetas) || !st.config.tarjetas.length) {
       st.config.tarjetas = [{ id: "visa", nombre: "Visa" }];
     }
@@ -99,7 +105,11 @@
          Migración: lo que ya vivía en "gastos fijos" arranca como fijo; el resto
          (variables, tarjetas, terceros) arranca como disfrute, que es como contaba
          antes de que existiera esta marca. */
-      mes.gastosFijos.forEach(function (row) { if (row.disfrute === undefined) row.disfrute = false; });
+      mes.gastosFijos.forEach(function (row) {
+        if (row.disfrute === undefined) row.disfrute = false;
+        /* lo cargado antes de que existiera la casilla ya estaba pagado (y sumaba) */
+        if (row.pagado === undefined) row.pagado = true;
+      });
       mes.gastosVariables.concat(mes.tarjetaPesos, mes.tarjetaDolares, mes.tarjetasTerceros).forEach(function (row) {
         if (row.disfrute === undefined) row.disfrute = true;
       });
@@ -411,8 +421,31 @@
       fila.desc = desc;
       delete fila.montoFormula;
     } else {
-      lista.unshift({ id: U.uid(), desc: desc, monto: Math.round(monto), disfrute: false, hipoteca: true });
+      lista.unshift({ id: U.uid(), desc: desc, monto: Math.round(monto), disfrute: false, pagado: false, hipoteca: true });
     }
+    emit();
+  }
+
+  /* ---------------- cuentas del mes (gastos fijos) ---------------- */
+
+  /* Marca una cuenta como pagada, con lo que se pagó y cuándo. formula: la cuenta
+     tipo "=20+23" si se pagó escribiendo una (como en las celdas de la tabla). */
+  function pagarCuenta(rowId, monto, fecha, formula) {
+    var row = mesActual().gastosFijos.find(function (r) { return r.id === rowId; });
+    if (!row) return;
+    row.monto = monto;
+    if (formula) row.montoFormula = formula; else delete row.montoFormula;
+    row.pagado = true;
+    row.fechaPago = fecha;
+    emit();
+  }
+
+  /* Vuelve a "por pagar" (el monto queda de referencia) */
+  function despagarCuenta(rowId) {
+    var row = mesActual().gastosFijos.find(function (r) { return r.id === rowId; });
+    if (!row) return;
+    row.pagado = false;
+    delete row.fechaPago;
     emit();
   }
 
@@ -540,7 +573,12 @@
     }
 
     if (opciones.copiarFijos && base) {
-      nuevo.gastosFijos = copiar(base.gastosFijos, false);
+      /* los fijos arrancan el mes sin pagar, con el monto del mes anterior de referencia */
+      nuevo.gastosFijos = copiar(base.gastosFijos, false).map(function (row) {
+        row.pagado = false;
+        delete row.fechaPago;
+        return row;
+      });
       nuevo.alquiler = copiar(base.alquiler, false);
     }
     if (opciones.copiarTarjetas && base) {
@@ -619,6 +657,8 @@
     var c = calcMes(mes);
     c.balanceAnterior = balanceAnteriorDe(mes);
     c.balanceFinal = c.balanceAnterior + c.balanceDelMes;
+    /* con qué cerraría el mes si se paga todo lo pendiente (al monto de referencia) */
+    c.balanceSiPagasTodo = c.balanceDelMes - c.pendienteFijos;
     c.balanceArranque = esArranque(mes);
     return c;
   }
@@ -682,7 +722,11 @@
     /* Gastos = lo cargado en Gastos + tu parte de tus tarjetas (los dólares, al dólar
        del mes) + lo que le pagás a otros por sus tarjetas. La parte de las otras
        personas en tus tarjetas no es gasto tuyo. */
-    var totalFijos = U.sum(mes.gastosFijos, "monto");
+    /* De los fijos cuenta solo lo pagado; lo pendiente se muestra aparte (falta pagar) */
+    var fijosPagados = (mes.gastosFijos || []).filter(function (r) { return r.pagado !== false; });
+    var fijosPendientes = (mes.gastosFijos || []).filter(function (r) { return r.pagado === false; });
+    var totalFijos = U.sum(fijosPagados, "monto");
+    var pendienteFijos = U.sum(fijosPendientes, "monto");
     var totalVariables = U.sum(mes.gastosVariables, "monto");
     var tuTarjetaUsdEnPesos = tuTarjetaUsd * dolar;
     var totalTarjetas = tuTarjetaPesos + tuTarjetaUsdEnPesos + totalTerceros;
@@ -698,7 +742,7 @@
         return acc;
       }, { fijo: 0, disfrute: 0 });
     }
-    var catFijos = categorizar(mes.gastosFijos);
+    var catFijos = categorizar(fijosPagados);
     var catVariables = categorizar(mes.gastosVariables);
     var catTarjPesos = tuId ? categorizar(mes.tarjetaPesos, tuId) : { fijo: 0, disfrute: 0 };
     var catTarjUsd = tuId ? categorizar(mes.tarjetaDolares, tuId) : { fijo: 0, disfrute: 0 };
@@ -753,6 +797,8 @@
       dolar: dolar,
       totalIngresos: totalIngresos,
       totalFijos: totalFijos,
+      pendienteFijos: pendienteFijos,
+      cantPendientes: fijosPendientes.length,
       totalVariables: totalVariables,
       totalTarjetas: totalTarjetas,
       tuTarjetaUsdEnPesos: tuTarjetaUsdEnPesos,
@@ -818,6 +864,7 @@
     setViviendaTipo: setViviendaTipo,
     setHipoteca: setHipoteca, cronogramaHipoteca: cronogramaHipoteca,
     cargarCuotaHipoteca: cargarCuotaHipoteca, filaHipoteca: filaHipoteca,
+    pagarCuenta: pagarCuenta, despagarCuenta: despagarCuenta,
     getList: getList, updateRow: updateRow, addRow: addRow, deleteRow: deleteRow,
     addProyecto: addProyecto, updateProyecto: updateProyecto, deleteProyecto: deleteProyecto,
     crearMes: crearMes, borrarMes: borrarMes,

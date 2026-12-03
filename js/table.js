@@ -133,6 +133,8 @@
     function pintarFila(row) {
       var tr = el("tr");
       tr.dataset.rowId = row.id;
+      /* cfg.rowClass(row): clase extra según el estado de la fila (ej. "pendiente") */
+      if (cfg.rowClass) tr.className = cfg.rowClass(row) || "";
 
       cfg.columns.forEach(function (col, colIndex) {
         var td = el("td", col.align === "left" ? "left" : "");
@@ -170,10 +172,35 @@
           if (col.title) chk.title = col.title;
           chk.addEventListener("change", function () {
             store.updateRow(cfg.list, row.id, col.key, chk.checked, cfg.proyectoId);
+            if (cfg.rowClass) tr.className = cfg.rowClass(row) || "";
             BM.refreshDerived();
           });
           td.className = "col-check";
           td.appendChild(chk);
+          tr.appendChild(td);
+          return;
+        }
+
+        /* etiqueta de dos estados (booleano): un botón que alterna entre col.labels[0] (false)
+           y col.labels[1] (true). Ej. Necesario | Gusto sobre row.disfrute */
+        if (col.type === "etiqueta") {
+          var et = document.createElement("button");
+          et.type = "button";
+          function pintarEtiqueta() {
+            var on = !!row[col.key];
+            et.textContent = col.labels[on ? 1 : 0];
+            et.className = "etiqueta" + (on ? " on" : "");
+            et.setAttribute("aria-label", col.label + (row.desc ? " de " + row.desc : "") + ": " + et.textContent + ". Tocá para cambiar");
+          }
+          pintarEtiqueta();
+          if (col.title) et.title = col.title;
+          et.addEventListener("click", function () {
+            store.updateRow(cfg.list, row.id, col.key, !row[col.key], cfg.proyectoId);
+            pintarEtiqueta();
+            BM.refreshDerived();
+          });
+          td.className = "col-etiqueta";
+          td.appendChild(et);
           tr.appendChild(td);
           return;
         }

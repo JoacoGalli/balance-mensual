@@ -25,7 +25,7 @@
     { id: "resumen",  label: "Resumen",  titulo: "Resumen",             sub: "La foto del mes: qué entró, qué salió y con cuánto cerrás." },
     { id: "ingresos", label: "Ingresos", titulo: "Ingresos",             sub: "Lo que cobrás en el mes, y lo que separás para ahorrar e invertir." },
     { id: "freelance", label: "Freelance", titulo: "Freelance",          sub: "Cada proyecto con sus ingresos y sus gastos. Lo que ganás neto se suma al mes." },
-    { id: "gastos",   label: "Gastos",   titulo: "Gastos",               sub: "Separados en fijos y variables para ver qué es negociable." },
+    { id: "gastos",   label: "Gastos",   titulo: "Gastos",               sub: "Las cuentas que pagás cada mes y lo que gastás en el día a día." },
     { id: "presupuesto", label: "Presupuesto", titulo: "Presupuesto",   sub: "Qué parte de lo que entra va a cada cosa, y cómo vas este mes." },
     { id: "tarjetas", label: "Tarjetas", titulo: "Tarjetas",             sub: "Tus tarjetas en pesos y en dólares, con el corte por persona, las cuotas y lo fijo." },
     { id: "balance",  label: "Balance",  titulo: "Alquiler y balance",   sub: "El reparto del alquiler y cómo cierra el mes." },
@@ -36,6 +36,10 @@
   function vista(id) { return VISTAS.find(function (v) { return v.id === id; }); }
 
   var vistaActiva = "resumen";
+
+  /* Necesario | Gusto: para Presupuesto, en toda tabla de gastos (guarda row.disfrute) */
+  var COL_TIPO = { key: "disfrute", label: "Tipo", type: "etiqueta", labels: ["Necesario", "Gusto"],
+    title: "Para Presupuesto: si es una necesidad o un gusto. Tocá para cambiar" };
 
   /* ---------------- helpers de DOM ---------------- */
   function h(tag, attrs, hijos) {
@@ -247,7 +251,9 @@
     cont.appendChild(h("section", { class: "hero" + (aFavor ? "" : " rojo"), "aria-label": "Cierre del mes" }, [
       h("p", { class: "hero-estado", text: nombreMes + (aFavor ? " cierra a favor" : " cierra en rojo") }),
       h("p", { class: "hero-monto num", text: U.fmtARS(c.balanceDelMes) }),
-      h("p", { class: "hero-acumulado", html: "Con lo que venías arrastrando, quedás en <strong>" + U.fmtARS(c.balanceFinal) + "</strong>." }),
+      h("p", { class: "hero-acumulado", html: "Con lo que venías arrastrando, quedás en <strong>" + U.fmtARS(c.balanceFinal) + "</strong>." +
+        (c.cantPendientes ? " Te falta pagar ≈ <strong>" + U.fmtARS(c.pendienteFijos) + "</strong> de cuentas del mes: si pagás todo, el mes cierra en <strong>" +
+          U.fmtARS(c.balanceSiPagasTodo) + "</strong>." : "") }),
       h("div", { class: "ecuacion" }, [
         termino(null, "Ingresos", U.fmtARS(c.totalIngresos)),
         termino("+", "Freelance", U.fmtARS(c.gananciaProyectos)),
@@ -266,17 +272,17 @@
       h("span", { html: '<span class="dot" style="background:var(--negative)"></span>Mes en rojo' })
     ]));
 
-    /* --- en qué se fueron los gastos: fijos, variables y tarjetas --- */
+    /* --- en qué se fueron los gastos: cuentas del mes, día a día y tarjetas --- */
     var pctTarjetas = c.totalGastos ? Math.max(0, 100 - c.pctFijos - c.pctVariables) : 0;
-    var pSplit = panel("Fijos, variables y tarjetas", h("span", { class: "count", text: c.pctFijos + "% fijos" }));
+    var pSplit = panel("Cuentas, día a día y tarjetas", h("span", { class: "count", text: c.pctFijos + "% cuentas" }));
     pSplit.appendChild(h("div", { class: "split-bar" }, [
       h("div", { style: "width:" + c.pctFijos + "%;background:var(--ink)" }),
       h("div", { style: "width:" + c.pctVariables + "%;background:var(--brand)" }),
       h("div", { style: "width:" + pctTarjetas + "%;background:var(--ink-3)" })
     ]));
     pSplit.appendChild(h("div", { class: "split-legend" }, [
-      h("span", { html: '<span class="dot" style="background:var(--ink)"></span>Fijos ' + U.fmtARS(c.totalFijos) }),
-      h("span", { html: '<span class="dot" style="background:var(--brand)"></span>Variables ' + U.fmtARS(c.totalVariables) }),
+      h("span", { html: '<span class="dot" style="background:var(--ink)"></span>Cuentas ' + U.fmtARS(c.totalFijos) }),
+      h("span", { html: '<span class="dot" style="background:var(--brand)"></span>Día a día ' + U.fmtARS(c.totalVariables) }),
       h("span", { html: '<span class="dot" style="background:var(--ink-3)"></span>Tarjetas ' + U.fmtARS(c.totalTarjetas) })
     ]));
 
@@ -644,7 +650,7 @@
     }
 
     var tabs = h("div", { class: "tabs" });
-    [["gastosFijos", "Fijos"], ["gastosVariables", "Variables"]].forEach(function (t) {
+    [["gastosFijos", "Cuentas del mes"], ["gastosVariables", "Día a día"]].forEach(function (t) {
       tabs.appendChild(h("button", {
         class: "tab" + (tabGastos === t[0] ? " active" : ""), text: t[1], "aria-pressed": String(tabGastos === t[0]),
         onclick: function () { tabGastos = t[0]; renderGastos(); }
@@ -652,40 +658,17 @@
     });
     cont.appendChild(tabs);
 
-    var esFijos = tabGastos === "gastosFijos";
-    var p = panel(esFijos ? "Gastos fijos" : "Gastos variables");
-    p.appendChild(h("p", { class: "panel-note", text: esFijos
-      ? "Los que se repiten todos los meses: alquiler, servicios, impuestos, suscripciones."
-      : "Los que cambian mes a mes. Las tarjetas no se cargan acá: tu parte de cada consumo ya se suma sola desde Tarjetas." }));
-
-    var mount = h("div");
-    p.appendChild(mount);
-    BM.table.render(mount, {
-      list: tabGastos,
-      columns: [
-        { key: "desc", label: "Descripción", type: "text", align: "left", placeholder: "En qué se va" },
-        { key: "monto", label: "Monto", type: "money" },
-        { key: "disfrute", label: "Disfrute", type: "check", title: "Para Presupuesto: tildado cuenta como disfrute, destildado como fijo" }
-      ],
-      template: { desc: "", monto: 0, disfrute: !esFijos },
-      addLabel: "+ Agregar gasto",
-      emptyText: "Sin gastos cargados.",
-      totalId: "total-" + tabGastos, totalLabel: esFijos ? "Total fijos" : "Total variables",
-      totalFn: function () { var c = store.calc(); return U.fmtARS(esFijos ? c.totalFijos : c.totalVariables); }
-    });
-    cont.appendChild(p);
+    if (tabGastos === "gastosFijos") cont.appendChild(editandoCuentas ? panelEditarCuentas() : panelCuentas());
+    else cont.appendChild(panelDiaADia());
 
     var resumen = panel("Total de gastos del mes");
-    var filaF = h("div", { class: "line-item" }, [h("span", { text: "Fijos" }),
-      h("span", { class: "num amt", dataset: { calc: "g-fijos" } })]);
-    var filaV = h("div", { class: "line-item" }, [h("span", { text: "Variables" }),
-      h("span", { class: "num amt", dataset: { calc: "g-variables" } })]);
-    var filaT = h("div", { class: "total-row" }, [h("span", { text: "Total" }),
-      h("span", { class: "num", dataset: { calc: "g-total" } })]);
     BM.calcs["g-fijos"] = function () { return U.fmtARS(store.calc().totalFijos); };
     BM.calcs["g-variables"] = function () { return U.fmtARS(store.calc().totalVariables); };
     BM.calcs["g-total"] = function () { return U.fmtARS(store.calc().totalGastos); };
-    resumen.appendChild(filaF); resumen.appendChild(filaV);
+    resumen.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Cuentas pagadas" }),
+      h("span", { class: "num amt", dataset: { calc: "g-fijos" } })]));
+    resumen.appendChild(h("div", { class: "line-item" }, [h("span", { text: "Día a día" }),
+      h("span", { class: "num amt", dataset: { calc: "g-variables" } })]));
 
     /* tarjetas: tu parte, desglosada, para poder seguir la cuenta a mano */
     var filasTarjeta = [
@@ -700,17 +683,201 @@
       resumen.appendChild(h("div", { class: "line-item" }, [h("span", { text: f[1] }),
         h("span", { class: "num amt", dataset: { calc: f[0] } })]));
     });
-    resumen.appendChild(filaT);
+    resumen.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Total" }),
+      h("span", { class: "num", dataset: { calc: "g-total" } })]));
+    BM.calcs["g-pendiente-total"] = function () {
+      var c = store.calc();
+      return c.cantPendientes ? "Además te faltan pagar cuentas por ≈ " + U.fmtARS(c.pendienteFijos) + ": suman cuando las marques como pagadas." : "";
+    };
+    resumen.appendChild(h("p", { class: "panel-note", style: "margin-top:12px", dataset: { calc: "g-pendiente-total" } }));
     resumen.appendChild(h("p", { class: "panel-note", style: "margin-top:12px",
-      text: "Lo de las otras personas en tus tarjetas no cuenta como gasto tuyo. El alquiler compartido de la vista Balance tampoco se suma: cargá tu parte acá, en Fijos." }));
+      text: "Lo de las otras personas en tus tarjetas no cuenta como gasto tuyo. El alquiler compartido de la vista Balance tampoco se suma: cargá tu parte como una cuenta del mes." }));
     cont.appendChild(resumen);
+    /* los totales (data-calc) nacen vacíos: se llenan ya, sin esperar al próximo cambio */
+    cont.querySelectorAll("[data-calc]").forEach(function (nodo) {
+      var fn = BM.calcs[nodo.dataset.calc];
+      if (fn) nodo.textContent = fn();
+    });
+  }
+
+  /* ---- Cuentas del mes: checklist de lo que hay que pagar ---- */
+  var editandoCuentas = false;
+  var pagandoId = null;
+
+  function hoyISO() {
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function diaMes(f) { var p = f.split("-"); return parseInt(p[2], 10) + "/" + parseInt(p[1], 10); }
+
+  function panelCuentas() {
+    var mes = store.mesActual();
+    var cuentas = mes.gastosFijos;
+    var p = panel("Cuentas del mes", h("button", { class: "btn ghost small", text: "Editar cuentas",
+      onclick: function () { editandoCuentas = true; pagandoId = null; renderGastos(); } }));
+    p.appendChild(h("p", { class: "panel-note", text:
+      "Lo que pagás todos los meses. Cada mes arranca todo por pagar, con el monto del mes anterior de referencia. Solo lo pagado suma a los gastos." }));
+
+    if (!cuentas.length) {
+      p.appendChild(h("p", { class: "empty-row", text: "Todavía no cargaste cuentas: alquiler o hipoteca, servicios, impuestos, suscripciones…" }));
+      p.appendChild(h("button", { class: "add-row", text: "+ Agregar cuentas", onclick: function () { editandoCuentas = true; renderGastos(); } }));
+      return p;
+    }
+
+    var porPagar = cuentas.filter(function (r) { return r.pagado === false; });
+    var pagadas = cuentas.filter(function (r) { return r.pagado !== false; });
+    var c = store.calc();
+
+    function encabezadoSeccion(titulo, total, aprox) {
+      return h("div", { class: "cuentas-head" }, [
+        h("h4", { text: titulo }),
+        h("span", { class: "num", text: (aprox ? "≈ " : "") + U.fmtARS(total) })
+      ]);
+    }
+
+    /* vencimiento conocido: por ahora, el de la hipoteca */
+    var hp = store.getState().config.hipoteca;
+    function vence(row) {
+      if (!row.hipoteca || !hp.primeraCuota) return "";
+      return "vence el " + parseInt(hp.primeraCuota.slice(8), 10) + "/" + parseInt(mes.id.slice(5), 10);
+    }
+    function nombre(row) {
+      return h("div", { class: "cuenta-nombre" }, [
+        h("span", { text: row.desc || "Sin nombre" }),
+        row.disfrute ? h("span", { class: "etiqueta on chica", text: "Gusto" }) : null
+      ]);
+    }
+
+    /* --- por pagar --- */
+    p.appendChild(encabezadoSeccion("Por pagar (" + porPagar.length + ")", c.pendienteFijos, true));
+    if (!porPagar.length) p.appendChild(h("p", { class: "cuentas-vacio", text: "Todo pagado este mes." }));
+    var lista = h("ul", { class: "cuentas" });
+    porPagar.forEach(function (row) {
+      var li = h("li", { class: "cuenta" });
+      var info = h("div", { class: "cuenta-info" }, [nombre(row)]);
+      var sub = vence(row);
+      if (sub) info.appendChild(h("span", { class: "cuenta-sub", text: sub }));
+      li.appendChild(info);
+
+      if (pagandoId === row.id) {
+        var inp = h("input", { type: "text", inputmode: "decimal", class: "cuenta-monto-input",
+          "aria-label": "Cuánto pagaste de " + (row.desc || "esta cuenta"),
+          value: row.montoFormula || (row.monto ? U.fmtNum(row.monto) : "") });
+        var confirmar = function () {
+          var texto = inp.value.trim(), monto, formula = null;
+          if (texto.charAt(0) === "=") {
+            try { monto = BM.table.evaluarFormula(texto.slice(1)); formula = texto; }
+            catch (e) { toast("No entendí la cuenta: revisala"); inp.focus(); return; }
+          } else {
+            monto = U.numeroAR(texto);
+            if (isNaN(monto)) { toast("Poné cuánto pagaste"); inp.focus(); return; }
+          }
+          pagandoId = null;
+          store.pagarCuenta(row.id, monto, hoyISO(), formula);
+          renderGastos(); BM.refreshDerived();
+          toast((row.desc || "Cuenta") + " pagada: " + U.fmtARS(monto), "Deshacer", function () {
+            store.despagarCuenta(row.id); renderGastos(); BM.refreshDerived();
+          });
+        };
+        inp.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { e.preventDefault(); confirmar(); }
+          if (e.key === "Escape") { pagandoId = null; renderGastos(); }
+        });
+        li.appendChild(h("div", { class: "cuenta-pago" }, [
+          inp,
+          h("button", { class: "btn primary small", text: "Listo", onclick: confirmar }),
+          h("button", { class: "btn ghost small", text: "Cancelar", onclick: function () { pagandoId = null; renderGastos(); } })
+        ]));
+      } else {
+        li.appendChild(h("div", { class: "cuenta-der" }, [
+          h("span", { class: "num cuenta-monto aprox", text: row.monto ? "≈ " + U.fmtARS(row.monto) : "" }),
+          h("button", { class: "btn small", text: "Pagar", "aria-label": "Pagar " + (row.desc || "esta cuenta"),
+            onclick: function () {
+              pagandoId = row.id; renderGastos();
+              var campo = document.querySelector("#view-gastos .cuenta-monto-input");
+              if (campo) { campo.focus(); campo.select(); }
+            } })
+        ]));
+      }
+      lista.appendChild(li);
+    });
+    p.appendChild(lista);
+
+    /* --- pagadas --- */
+    if (pagadas.length) {
+      p.appendChild(encabezadoSeccion("Pagado (" + pagadas.length + ")", c.totalFijos, false));
+      var listaP = h("ul", { class: "cuentas pagadas" });
+      pagadas.forEach(function (row) {
+        var info = h("div", { class: "cuenta-info" }, [nombre(row)]);
+        if (row.fechaPago) info.appendChild(h("span", { class: "cuenta-sub", text: "pagado el " + diaMes(row.fechaPago) }));
+        listaP.appendChild(h("li", { class: "cuenta" }, [
+          info,
+          h("div", { class: "cuenta-der" }, [
+            h("span", { class: "num cuenta-monto", text: U.fmtARS(row.monto) }),
+            h("button", { class: "row-del deshacer", html: "↶", title: "Volver a por pagar",
+              "aria-label": "Volver " + (row.desc || "esta cuenta") + " a por pagar",
+              onclick: function () { store.despagarCuenta(row.id); renderGastos(); BM.refreshDerived(); } })
+          ])
+        ]));
+      });
+      p.appendChild(listaP);
+    }
+    return p;
+  }
+
+  /* Edición de la lista: la tabla de siempre (nombres, montos, tipo, pagado) */
+  function panelEditarCuentas() {
+    var p = panel("Editar cuentas", h("button", { class: "btn primary small", text: "Listo",
+      onclick: function () { editandoCuentas = false; renderGastos(); } }));
+    p.appendChild(h("p", { class: "panel-note", text:
+      "Agregá, borrá o renombrá las cuentas que pagás todos los meses. El monto de las que están por pagar es solo de referencia." }));
+    var mount = h("div");
+    p.appendChild(mount);
+    BM.table.render(mount, {
+      list: "gastosFijos",
+      columns: [
+        { key: "desc", label: "Cuenta", type: "text", align: "left", placeholder: "Qué se paga" },
+        { key: "monto", label: "Monto", type: "money" },
+        { key: "pagado", label: "Pagado", type: "check", title: "Tildado: ya la pagaste y suma a los gastos del mes" },
+        COL_TIPO
+      ],
+      template: { desc: "", monto: 0, pagado: false, disfrute: false },
+      rowClass: function (row) { return row.pagado === false ? "pendiente" : ""; },
+      addLabel: "+ Agregar cuenta",
+      emptyText: "Sin cuentas cargadas.",
+      totalId: "total-gastosFijos", totalLabel: "Pagado",
+      totalFn: function () { return U.fmtARS(store.calc().totalFijos); }
+    });
+    return p;
+  }
+
+  function panelDiaADia() {
+    var p = panel("Día a día");
+    p.appendChild(h("p", { class: "panel-note", text:
+      "Lo que cambia mes a mes: súper, salidas, nafta, regalos. Las tarjetas no se cargan acá: tu parte de cada consumo ya se suma sola desde Tarjetas." }));
+    var mount = h("div");
+    p.appendChild(mount);
+    BM.table.render(mount, {
+      list: "gastosVariables",
+      columns: [
+        { key: "desc", label: "Descripción", type: "text", align: "left", placeholder: "En qué se fue" },
+        { key: "monto", label: "Monto", type: "money" },
+        COL_TIPO
+      ],
+      template: { desc: "", monto: 0, disfrute: true },
+      addLabel: "+ Agregar gasto",
+      emptyText: "Sin gastos cargados.",
+      totalId: "total-gastosVariables", totalLabel: "Total",
+      totalFn: function () { return U.fmtARS(store.calc().totalVariables); }
+    });
+    return p;
   }
 
   /* =========================================================
      VISTA: PRESUPUESTO
      ========================================================= */
   var FUENTES = [
-    ["gastosFijos", "Fijo"], ["gastosVariables", "Disfrute"],
+    ["gastosFijos", "Necesario"], ["gastosVariables", "Gusto"],
     ["inversiones", "Inversiones"], ["ahorros", "Ahorros"]
   ];
 
@@ -725,7 +892,7 @@
     var pPlan = panel("Tu reparto");
     pPlan.appendChild(h("p", { class: "panel-note",
       text: "Poné qué porcentaje de lo que entra va a cada parte y de dónde sale lo real. Vale para todos los meses. " +
-        "“Fijo” y “Disfrute” se miden por cómo marcaste cada gasto y cada consumo de tarjeta, no por en qué lista lo cargaste." }));
+        "“Necesario” y “Gusto” se miden por la etiqueta de cada gasto y cada consumo de tarjeta, no por en qué lista lo cargaste." }));
     var mount = h("div");
     pPlan.appendChild(mount);
     BM.table.render(mount, {
@@ -807,16 +974,16 @@
     }
     var columnasFinales = [
       { key: "cuota", label: "Cuota", type: "cuota", placeholder: "—", width: "78px" },
-      { key: "fijo", label: "Fijo", type: "check", title: "Se repite todos los meses" },
-      { key: "disfrute", label: "Disfrute", type: "check", title: "Para Presupuesto: tildado cuenta como disfrute, destildado como fijo" }
+      { key: "fijo", label: "Se repite", type: "check", title: "Se cobra todos los meses: pasa solo al mes siguiente" },
+      COL_TIPO
     ];
 
     /* --- una sección por tarjeta propia, con sus consumos en pesos y en dólares --- */
     tarjetas.forEach(function (tarj) {
       var pTarj = panel(tarjetas.length > 1 ? tarj.nombre || "Sin nombre" : "Consumos de tarjeta");
       pTarj.appendChild(h("p", { class: "panel-note", text: "Cargá cada consumo con el monto de cada uno. En “Cuota” escribí por ejemplo 2/6. " +
-        "Tildá “Fijo” en lo que se repite todos los meses: al crear el mes siguiente se copia solo, igual que las cuotas. " +
-        "“Disfrute” es para Presupuesto: destildalo en lo que sea una necesidad, no un gusto." }));
+        "Tildá “Se repite” en lo que se cobra todos los meses: al crear el mes siguiente se copia solo, igual que las cuotas. " +
+        "Necesario / Gusto es para Presupuesto: tocá la etiqueta para cambiarla." }));
 
       function colMoneda(lista, titulo, esUsd) {
         var col = h("div", {}, [h("h4", { text: titulo })]);
@@ -857,8 +1024,8 @@
         { key: "desc", label: "Descripción", type: "text", align: "left", placeholder: "Qué compraste" },
         { key: "monto", label: "Monto", type: "money" },
         { key: "cuota", label: "Cuota", type: "cuota", placeholder: "—", width: "78px" },
-        { key: "fijo", label: "Fijo", type: "check", title: "Se repite todos los meses" },
-        { key: "disfrute", label: "Disfrute", type: "check", title: "Para Presupuesto: tildado cuenta como disfrute, destildado como fijo" }
+        { key: "fijo", label: "Se repite", type: "check", title: "Se cobra todos los meses: pasa solo al mes siguiente" },
+        COL_TIPO
       ],
       template: { desc: "", monto: 0, cuota: "", fijo: false, disfrute: true },
       addLabel: "+ Agregar cuota",
@@ -922,7 +1089,7 @@
     var pAlq = panel(esHipoteca ? "Hipoteca compartida" : "Alquiler compartido");
     pAlq.appendChild(h("p", { class: "panel-note",
       text: (esHipoteca ? "Cómo se reparte la cuota de la hipoteca entre las personas." : "Cómo se reparte el alquiler entre las personas.") +
-        " Es solo para llevar la cuenta: no se suma a los gastos. Tu parte va en Gastos fijos." }));
+        " Es solo para llevar la cuenta: no se suma a los gastos. Tu parte va en Gastos → Cuentas del mes." }));
     var mount = h("div");
     pAlq.appendChild(mount);
     BM.table.render(mount, {
@@ -989,6 +1156,11 @@
       h("span", { class: "num amt", dataset: { calc: "b-mes" } })]));
     pCierre.appendChild(h("div", { class: "total-row" }, [h("span", { text: "Balance final" }),
       h("span", { class: "num", dataset: { calc: "b-final" } })]));
+    BM.calcs["b-pendiente"] = function () {
+      var c = store.calc();
+      return c.cantPendientes ? "Falta pagar ≈ " + U.fmtARS(c.pendienteFijos) + " de cuentas del mes (no suman hasta que las marques como pagadas). Si pagás todo, el mes cierra en " + U.fmtARS(c.balanceSiPagasTodo) + "." : "";
+    };
+    pCierre.appendChild(h("p", { class: "panel-note", style: "margin-top:12px", dataset: { calc: "b-pendiente" } }));
 
     cont.appendChild(h("div", { class: "panels" }, [h("div", {}, [pAlq]), h("div", {}, [pCierre])]));
   }
@@ -1078,20 +1250,22 @@
           U.fmtNum(cot.ritmoMensual() * 100, 1) + "% mensual). El BCRA lo publica alrededor del 7 del mes anterior." }));
       }
 
-      /* llevarla a Gastos fijos de este mes */
+      /* llevarla a las cuentas del mes */
       var fila = store.filaHipoteca();
       var monto = Math.round(cuota.tuParte);
       var desc = "Cuota hipoteca " + cuota.n + "/" + cron.plazo + (cuota.estimado ? " (estimada)" : "");
       var acciones = h("div", { class: "btn-row" });
       if (fila && Math.abs((Number(fila.monto) || 0) - monto) < 1 && fila.desc === desc) {
-        acciones.appendChild(h("span", { class: "badge ok", text: "Ya está en Gastos fijos de " + nombreMes }));
+        acciones.appendChild(h("span", { class: "badge ok", text: fila.pagado === false
+          ? "En las cuentas de " + nombreMes + ", por pagar: marcala como pagada en Gastos cuando la pagues"
+          : "Pagada: ya suma en los gastos de " + nombreMes }));
       } else {
         acciones.appendChild(h("button", { class: "btn primary small",
-          text: fila ? "Actualizar en Gastos fijos (" + U.fmtARS(fila.monto) + " → " + U.fmtARS(monto) + ")" : "Poner en Gastos fijos de " + nombreMes,
+          text: fila ? "Actualizar en Cuentas del mes (" + U.fmtARS(fila.monto) + " → " + U.fmtARS(monto) + ")" : "Agregar a las cuentas de " + nombreMes,
           onclick: function () {
             store.cargarCuotaHipoteca(monto, desc);
             renderGastos(); pintarHipoteca(); BM.refreshDerived();
-            toast("Cuota cargada en Gastos fijos de " + nombreMes);
+            toast("Cuota agregada a las cuentas de " + nombreMes);
           } }));
       }
       pMes.appendChild(acciones);
@@ -1146,6 +1320,19 @@
         (cron.pct !== 100 ? " Los montos en pesos son tu parte (" + U.fmtNum(cron.pct) + "%)." : "") }));
     }
     box.appendChild(pCron);
+  }
+
+  /* Al crear un mes: la fila de la hipoteca (copiada del mes anterior, pendiente) pasa a
+     la cuota que corresponde a este mes, con su monto estimado o publicado. */
+  function actualizarCuotaHipotecaDelMes() {
+    var fila = store.filaHipoteca();
+    if (!fila || fila.pagado !== false || !BM.cotizaciones) return;
+    var cron = store.cronogramaHipoteca(BM.cotizaciones.uvaEn);
+    if (cron.faltan) return;
+    var mesId = store.mesActual().id;
+    var cuota = cron.cuotas.find(function (c) { return c.mesId === mesId; });
+    if (!cuota || cuota.tuParte === null) return;
+    store.cargarCuotaHipoteca(cuota.tuParte, "Cuota hipoteca " + cuota.n + "/" + cron.plazo + (cuota.estimado ? " (estimada)" : ""));
   }
 
   function panelDatosCredito() {
@@ -1432,7 +1619,7 @@
 
     var pMeses = panel("Meses");
     pMeses.appendChild(h("p", { class: "panel-note",
-      text: "Al crear un mes nuevo podés copiar los gastos fijos y seguir la cuenta del balance: cada mes arranca con el balance final del anterior, y se actualiza solo si corregís un mes viejo. " +
+      text: "Al crear un mes nuevo podés copiar las cuentas del mes y seguir la cuenta del balance: cada mes arranca con el balance final del anterior, y se actualiza solo si corregís un mes viejo. " +
         "El ahorro y la inversión acumulados siempre se arrastran solos." }));
     pMeses.appendChild(h("div", { class: "btn-row" }, [
       h("button", { class: "btn primary", text: "+ Nuevo mes", onclick: abrirDialogMes }),
@@ -1536,13 +1723,13 @@
       h("div", { class: "field-row" }, [h("label", { for: "nm-mes", text: "Mes" }), selMes]),
       h("div", { class: "field-row" }, [h("label", { for: "nm-anio", text: "Año" }), inpAnio]),
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-fijos", checked: "checked" }),
-        h("span", { text: "Copiar gastos fijos y alquiler (con sus montos)" })]),
+        h("span", { text: "Copiar las cuentas del mes (arrancan por pagar) y el alquiler" })]),
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-tarjetas", checked: "checked" }),
         h("span", { text: "Copiar los consumos fijos de tarjeta (propia y de otros) y las cuotas que siguen (avanzando la cuota)" })]),
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-ingresos", checked: "checked" }),
         h("span", { text: "Copiar los ingresos" })]),
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-estructura", checked: "checked" }),
-        h("span", { text: "Copiar la lista de gastos variables y proyectos, en cero" })]),
+        h("span", { text: "Copiar la lista de gastos del día a día y proyectos, en cero" })]),
       h("label", { class: "check-row" }, [h("input", { type: "checkbox", id: "nm-balance", checked: "checked" }),
         h("span", { text: "Seguir la cuenta del balance (si no, el mes nuevo arranca de cero)" })]),
       h("div", { class: "dialog-actions" }, [
@@ -1557,6 +1744,7 @@
             copiarEstructura: document.getElementById("nm-estructura").checked,
             arrastrarBalance: document.getElementById("nm-balance").checked
           });
+          if (!existia) actualizarCuotaHipotecaDelMes();
           dlg.close();
           renderTodo();
           toast(existia ? U.monthLabel(id) + " ya existía: te llevé a ese mes" : U.monthLabel(id) + " creado");
